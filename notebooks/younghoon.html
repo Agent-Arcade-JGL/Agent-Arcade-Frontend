@@ -229,6 +229,29 @@
 
     .room { cursor: crosshair; }
 
+    .monster-emerging::before {
+      position: absolute;
+      inset: 1%;
+      border: 2px solid #ff5638;
+      border-radius: 50%;
+      background: radial-gradient(circle, #130616 28%, transparent 64%),
+        repeating-conic-gradient(#e33343 0deg 20deg, #ff9a47 24deg, #45132d 46deg 60deg);
+      box-shadow: 0 0 .7rem #e53247, inset 0 0 .4rem #ec352d;
+      animation: infernal-portal var(--emergence-duration) ease-out both;
+      content: "";
+    }
+
+    @keyframes infernal-portal {
+      0% { transform: scale(.15) rotate(-60deg); opacity: 0; }
+      26% { transform: scale(1.12) rotate(0deg); opacity: 1; }
+      72% { transform: scale(1) rotate(42deg); opacity: 1; }
+      100% { transform: scale(.45) rotate(65deg); opacity: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .monster-emerging::before { animation: none; }
+    }
+
     .attack-effect { z-index: 3; }
 
     .experience-orb::before {
@@ -294,7 +317,8 @@
     <h1>잿빛 지하묘</h1>
     <div id="room" class="room" role="img" aria-label="북쪽 중앙에 문이 있고, 모험가와 뿔 달린 작은 몬스터가 있는 돌 던전 방"></div>
     <p class="controls-hint">WASD로 이동하고, 던전 안을 왼쪽 클릭해 공격하세요. 연속으로 클릭하면 베기, 반대 베기, 찌르기가 이어집니다. 주황색 공격 범위는 옆으로 피할 수 있습니다.</p>
-    <p class="controls-hint" role="status">플레이어 체력 <span id="health">6 / 6</span> · 몬스터 체력 <span id="monster-health">100 / 100</span> · <span id="monster-state">정찰</span></p>
+    <p class="controls-hint" role="status">플레이어 체력 <span id="health">6 / 6</span> · 남은 몬스터 <span id="monster-count">0</span></p>
+    <p class="controls-hint">생성 종료까지 <span id="room-timer" role="timer">1:00</span> · <span id="room-status" role="status">몬스터 생성 중</span></p>
     <p class="controls-hint" role="status">경험치 <span id="experience-count">0 / 10</span></p>
     <div id="experience-slots" class="experience-slots" aria-hidden="true"></div>
   </main>
@@ -372,34 +396,76 @@
     room.append(playerAnchor);
     renderPlayer();
 
-    const monsterPosition = { x: 8, y: 3 };
-    if (!isFloor(monsterPosition.x, monsterPosition.y)) {
-      throw new Error('몬스터 위치는 바닥 타일이어야 합니다.');
+    const monsterTemplate = document.getElementById('monster-template');
+    const monsters = [];
+    const spawnPoints = [{ x: 8, y: 3 }, { x: 2, y: 2 }, { x: 10, y: 6 }, { x: 2, y: 6 }];
+    const roomDurationMs = 60000;
+    const spawnIntervalMs = 5000;
+    const monsterEmergenceMs = 720;
+    const roomTimer = document.getElementById('room-timer');
+    const roomStatus = document.getElementById('room-status');
+    const monsterCount = document.getElementById('monster-count');
+    let nextSpawnMs = 0;
+    let spawningFinished = false;
+    let roomCleared = false;
+
+    function createAttackEffect() {
+      const anchor = document.createElement('div');
+      anchor.classList.add('actor-anchor', 'attack-effect');
+      anchor.setAttribute('aria-hidden', 'true');
+      const swipe = document.createElement('div');
+      swipe.classList.add('attack-swipe');
+      anchor.append(swipe);
+      room.append(anchor);
+      return { anchor, swipe };
     }
 
-    const monsterTemplate = document.getElementById('monster-template');
-    const monsterAnchor = monsterTemplate.content.firstElementChild.cloneNode(true);
-    const monsterSprite = monsterAnchor.firstElementChild;
-    renderActor(monsterAnchor, monsterPosition.x, monsterPosition.y);
-    room.append(monsterAnchor);
+    const { anchor: playerAttackEffect, swipe: playerAttackSwipe } = createAttackEffect();
 
-    const attackEffect = document.createElement('div');
-    attackEffect.classList.add('actor-anchor', 'attack-effect');
-    attackEffect.setAttribute('aria-hidden', 'true');
-    const attackWarning = document.createElement('div');
-    attackWarning.classList.add('attack-warning');
-    attackWarning.hidden = true;
-    const attackSwipe = document.createElement('div');
-    attackSwipe.classList.add('attack-swipe');
-    attackEffect.append(attackWarning, attackSwipe);
-    room.append(attackEffect);
+    function spawnMonster(frameTime) {
+      const spawnIndex = nextSpawnMs / spawnIntervalMs;
+      const point = spawnPoints[spawnIndex % spawnPoints.length];
+      const anchor = monsterTemplate.content.firstElementChild.cloneNode(true);
+      const effect = createAttackEffect();
+      const warning = document.createElement('div');
+      warning.classList.add('attack-warning');
+      warning.hidden = true;
+      effect.anchor.append(warning);
+      const monster = {
+        position: { ...point }, anchor, sprite: anchor.firstElementChild, effect, warning,
+        hp: monsterMaxHealth, state: 'scout', patrolIndex: spawnIndex % patrolRoute.length,
+        attackCooldownMs: 0, emergesAt: frameTime + monsterEmergenceMs,
+      };
+      monsters.push(monster);
+      renderActor(anchor, point.x, point.y);
+      room.append(anchor);
+      anchor.style.setProperty('--emergence-duration', `${monsterEmergenceMs}ms`);
+      anchor.classList.add('monster-emerging');
+      const keyframes = reducedMotion.matches ? [{ opacity: 0 }, { opacity: 1 }] : [
+        { transform: 'scale(.12)', opacity: 0 },
+        { transform: 'scale(.12)', opacity: 0, offset: 0.26 },
+        { transform: 'scale(.8)', opacity: 0.85, offset: 0.6, filter: 'drop-shadow(0 0 .3rem #e83f4a)' },
+        { transform: 'scale(1)', opacity: 1, filter: 'none' },
+      ];
+      monster.sprite.animate(keyframes, { duration: monsterEmergenceMs, easing: 'linear' });
+    }
 
-    const playerAttackEffect = attackEffect.cloneNode(false);
-    const playerAttackSwipe = attackSwipe.cloneNode(false);
-    playerAttackEffect.append(playerAttackSwipe);
-    room.append(playerAttackEffect);
+    function updateSpawns(frameTime) {
+      const elapsed = frameTime - roomStartTime;
+      // 시작 즉시 한 마리를 배치하고, 60초 경계에서는 추가 생성하지 않습니다.
+      while (nextSpawnMs < roomDurationMs && nextSpawnMs <= elapsed) {
+        spawnMonster(frameTime);
+        nextSpawnMs += spawnIntervalMs;
+      }
+      const seconds = Math.ceil(Math.max(0, roomDurationMs - elapsed) / 1000);
+      const timerText = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+      if (roomTimer.textContent !== timerText) roomTimer.textContent = timerText;
+      if (!spawningFinished && elapsed >= roomDurationMs) {
+        spawningFinished = true;
+        roomStatus.textContent = '남은 몬스터를 처치하세요';
+      }
+    }
 
-    const monsterStates = { scout: '정찰', chase: '추적', attack: '공격' };
     const patrolRoute = [{ x: 10, y: 3 }, { x: 10, y: 6 }, { x: 7, y: 6 }, { x: 7, y: 3 }];
     const scoutSpeed = 1.5;
     const chaseSpeed = 4;
@@ -422,8 +488,6 @@
     const comboWindowMs = 700;
     const playerAttackCooldownMs = 300;
     const healthStatus = document.getElementById('health');
-    const monsterHealthStatus = document.getElementById('monster-health');
-    const monsterStatus = document.getElementById('monster-state');
     const experienceCount = document.getElementById('experience-count');
     const experienceSlots = document.getElementById('experience-slots');
     for (let index = 0; index < experienceCapacity; index += 1) {
@@ -433,16 +497,9 @@
     }
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let health = maxHealth;
-    let monsterHealth = monsterMaxHealth;
     let experience = 0;
-    let experienceOrb;
-    let monsterState = 'scout';
-    let patrolIndex = 0;
-    let monsterWaypoint;
-    let attackCooldownMs = 0;
-    let pendingAttack;
+    const experienceOrbs = [];
     let knockback;
-    let monsterKnockback;
     let comboStep = 0;
     let lastPlayerAttackAt = -Infinity;
     let playerAttackAnimations = [];
@@ -463,7 +520,8 @@
     const stopSpeed = 0.02;
     const velocity = { x: 0, y: 0 };
     let queuedKey;
-    let previousFrameTime = performance.now();
+    const roomStartTime = performance.now();
+    let previousFrameTime = roomStartTime;
 
     function getInputDirection() {
       const activeKeys = new Set(heldKeys);
@@ -542,45 +600,44 @@
       }
     }
 
-    function moveMonsterToward(target, maxDistance) {
-      if (!monsterWaypoint) {
-        const start = tileOf(monsterPosition);
+    function moveMonsterToward(monster, target, maxDistance) {
+      if (!monster.waypoint) {
+        const start = tileOf(monster.position);
         const goal = tileOf(target);
-        if (!sameTile(start, goal)) monsterWaypoint = findNextWaypoint(start, goal);
-        if (!monsterWaypoint && !sameTile(start, goal)) return;
+        if (!sameTile(start, goal)) monster.waypoint = findNextWaypoint(start, goal);
+        if (!monster.waypoint && !sameTile(start, goal)) return;
       }
 
-      const destination = monsterWaypoint ?? target;
-      const dx = destination.x - monsterPosition.x;
-      const dy = destination.y - monsterPosition.y;
+      const destination = monster.waypoint ?? target;
+      const dx = destination.x - monster.position.x;
+      const dy = destination.y - monster.position.y;
       const distance = Math.hypot(dx, dy);
       const fraction = distance > maxDistance ? maxDistance / distance : 1;
-      const movedX = moveAlongAxis(monsterPosition, 'x', dx * fraction);
-      const movedY = moveAlongAxis(monsterPosition, 'y', dy * fraction);
-      if (fraction === 1 && movedX && movedY) monsterWaypoint = undefined;
+      const movedX = moveAlongAxis(monster.position, 'x', dx * fraction);
+      const movedY = moveAlongAxis(monster.position, 'y', dy * fraction);
+      if (fraction === 1 && movedX && movedY) monster.waypoint = undefined;
     }
 
-    function getMonsterState(distance, hasOpenAttack) {
-      if (pendingAttack || (distance <= attackRange && hasOpenAttack)) return 'attack';
-      const range = monsterState === 'scout' ? detectionRange : disengageRange;
+    function getMonsterState(monster, distance, hasOpenAttack) {
+      if (monster.pendingAttack || (distance <= attackRange && hasOpenAttack)) return 'attack';
+      const range = monster.state === 'scout' ? detectionRange : disengageRange;
       return distance <= range ? 'chase' : 'scout';
     }
 
-    function beginMonsterAttack(distance) {
-      const dx = distance === 0 ? 0 : (playerPosition.x - monsterPosition.x) / distance;
-      const dy = distance === 0 ? 1 : (playerPosition.y - monsterPosition.y) / distance;
-      pendingAttack = { dx, dy, remainingMs: attackWindupMs };
-      attackCooldownMs = attackIntervalMs;
+    function beginMonsterAttack(monster, distance) {
+      const dx = distance === 0 ? 0 : (playerPosition.x - monster.position.x) / distance;
+      const dy = distance === 0 ? 1 : (playerPosition.y - monster.position.y) / distance;
+      monster.pendingAttack = { dx, dy, remainingMs: attackWindupMs };
+      monster.attackCooldownMs = attackIntervalMs;
 
       // 예고 표시와 실제 판정에 같은 사거리와 폭을 사용합니다.
-      renderActor(attackEffect, monsterPosition.x + dx * attackRange / 2,
-        monsterPosition.y + dy * attackRange / 2);
-      attackWarning.style.width = `${attackRange * 100}%`;
-      attackWarning.style.height = `${attackHalfWidth * 200}%`;
-      attackWarning.style.transform = `translate(-50%, -50%) rotate(${Math.atan2(dy, dx)}rad)`;
-      attackWarning.hidden = false;
-      monsterSprite.classList.add('is-winding-up');
-      monsterStatus.textContent = '공격 준비';
+      renderActor(monster.effect.anchor, monster.position.x + dx * attackRange / 2,
+        monster.position.y + dy * attackRange / 2);
+      monster.warning.style.width = `${attackRange * 100}%`;
+      monster.warning.style.height = `${attackHalfWidth * 200}%`;
+      monster.warning.style.transform = `translate(-50%, -50%) rotate(${Math.atan2(dy, dx)}rad)`;
+      monster.warning.hidden = false;
+      monster.sprite.classList.add('is-winding-up');
     }
 
     function playPlayerAttackMotion(dx, dy, combo) {
@@ -604,9 +661,9 @@
       return [swipeAnimation, playerSprite.animate([rest, strike, rest], { duration: 260, easing: 'ease-out' })];
     }
 
-    function playMonsterAttackMotion(dx, dy) {
+    function playMonsterAttackMotion(monster, dx, dy) {
       const angle = `rotate(${Math.atan2(dy, dx)}rad)`;
-      attackSwipe.animate([
+      monster.effect.swipe.animate([
         { transform: `${angle} scale(${reducedMotion.matches ? 1 : 0.8})`, opacity: 0 },
         { transform: angle, opacity: 1, offset: 0.18 },
         { transform: angle, opacity: 1, offset: 0.55 },
@@ -619,7 +676,7 @@
         transform: reducedMotion.matches ? 'none' : `translate(${dx * 50}%, ${dy * 50}%) scale(1.12)`,
         filter: 'brightness(1.34)',
       };
-      monsterSprite.animate([rest, strike, rest], { duration: 260, easing: 'ease-out' });
+      monster.sprite.animate([rest, strike, rest], { duration: 260, easing: 'ease-out' });
     }
 
     function playHitMotion(sprite) {
@@ -640,31 +697,30 @@
       playHitMotion(playerSprite);
       health -= 1;
       healthStatus.textContent = `${health} / ${maxHealth}`;
-      if (health === 0) monsterStatus.textContent = '승리 · 새로고침으로 다시 시작';
+      if (health === 0) roomStatus.textContent = '패배 · 새로고침으로 다시 시작';
     }
 
-    function updateMonsterAttack(elapsed, distance, hasOpenAttack) {
-      if (!pendingAttack) {
-        if (attackCooldownMs === 0) beginMonsterAttack(distance);
+    function updateMonsterAttack(monster, elapsed, distance, hasOpenAttack) {
+      if (!monster.pendingAttack) {
+        if (monster.attackCooldownMs === 0) beginMonsterAttack(monster, distance);
         return;
       }
 
-      pendingAttack.remainingMs -= elapsed;
-      if (pendingAttack.remainingMs > 0) return;
+      monster.pendingAttack.remainingMs -= elapsed;
+      if (monster.pendingAttack.remainingMs > 0) return;
 
-      const { dx, dy } = pendingAttack;
-      pendingAttack = undefined;
-      attackWarning.hidden = true;
-      monsterSprite.classList.remove('is-winding-up');
-      playMonsterAttackMotion(dx, dy);
+      const { dx, dy } = monster.pendingAttack;
+      monster.pendingAttack = undefined;
+      monster.warning.hidden = true;
+      monster.sprite.classList.remove('is-winding-up');
+      playMonsterAttackMotion(monster, dx, dy);
 
       // 조준 방향은 예고 때 고정하고, 타격 순간의 플레이어 위치만 검사합니다.
-      const offsetX = playerPosition.x - monsterPosition.x;
-      const offsetY = playerPosition.y - monsterPosition.y;
+      const offsetX = playerPosition.x - monster.position.x;
+      const offsetY = playerPosition.y - monster.position.y;
       const forward = offsetX * dx + offsetY * dy;
       const sideways = offsetY * dx - offsetX * dy;
       const hit = hasOpenAttack && forward >= 0 && forward <= attackRange && Math.abs(sideways) <= attackHalfWidth;
-      monsterStatus.textContent = hit ? '공격' : '공격 빗나감';
       if (hit) hitPlayer(dx, dy);
     }
 
@@ -680,9 +736,9 @@
       return finished ? undefined : push;
     }
 
-    function hasOpenAttackPath() {
+    function hasOpenAttackPath(monster) {
       const playerTile = tileOf(playerPosition);
-      const monsterTile = tileOf(monsterPosition);
+      const monsterTile = tileOf(monster.position);
       return isFloor(playerTile.x, monsterTile.y) && isFloor(monsterTile.x, playerTile.y);
     }
 
@@ -691,7 +747,7 @@
     }
 
     function attackAtPointer(event) {
-      if (event.button !== 0 || health === 0) return;
+      if (event.button !== 0 || health === 0 || roomCleared) return;
       const now = performance.now();
       if (now - lastPlayerAttackAt < playerAttackCooldownMs) return;
 
@@ -712,53 +768,58 @@
         playerPosition.y + dy * playerAttackRange / 2);
       playerAttackAnimations = playPlayerAttackMotion(dx, dy, comboStep);
 
-      if (monsterHealth === 0) return;
-      const offsetX = monsterPosition.x - playerPosition.x;
-      const offsetY = monsterPosition.y - playerPosition.y;
-      const distance = Math.hypot(offsetX, offsetY);
-      if (distance > playerAttackRange || !hasOpenAttackPath()) return;
-      const forward = offsetX * dx + offsetY * dy;
-      const sideways = offsetY * dx - offsetX * dy;
       const halfWidth = comboStep === 3 ? 0.32 : 0.8;
-      if (forward < 0 || Math.abs(sideways) > halfWidth) return;
+      let target;
+      let closestDistance = Infinity;
+      for (const monster of monsters) {
+        if (monster.hp === 0 || monster.emergesAt !== undefined) continue;
+        const offsetX = monster.position.x - playerPosition.x;
+        const offsetY = monster.position.y - playerPosition.y;
+        const distance = Math.hypot(offsetX, offsetY);
+        if (distance > playerAttackRange || distance >= closestDistance || !hasOpenAttackPath(monster)) continue;
+        const forward = offsetX * dx + offsetY * dy;
+        const sideways = offsetY * dx - offsetX * dy;
+        if (forward < 0 || Math.abs(sideways) > halfWidth) continue;
+        target = monster;
+        closestDistance = distance;
+      }
+      if (!target) return;
 
-      playHitMotion(monsterSprite);
-      monsterKnockback = { dx: distance === 0 ? dx : offsetX / distance,
-        dy: distance === 0 ? dy : offsetY / distance, elapsed: 0 };
-      monsterWaypoint = undefined;
-      pendingAttack = undefined;
-      attackWarning.hidden = true;
-      monsterSprite.classList.remove('is-winding-up');
-      monsterHealth = Math.max(0, monsterHealth - playerAttackDamage);
-      monsterHealthStatus.textContent = `${monsterHealth} / ${monsterMaxHealth}`;
-      monsterStatus.textContent = monsterHealth === 0 ? '몬스터 처치' : '피격';
+      playHitMotion(target.sprite);
+      target.knockback = {
+        dx: closestDistance === 0 ? dx : (target.position.x - playerPosition.x) / closestDistance,
+        dy: closestDistance === 0 ? dy : (target.position.y - playerPosition.y) / closestDistance,
+        elapsed: 0,
+      };
+      target.waypoint = undefined;
+      target.pendingAttack = undefined;
+      target.warning.hidden = true;
+      target.sprite.classList.remove('is-winding-up');
+      target.hp = Math.max(0, target.hp - playerAttackDamage);
     }
 
-    function updateMonster(elapsed) {
-      attackCooldownMs = Math.max(0, attackCooldownMs - elapsed);
-      const distance = Math.hypot(playerPosition.x - monsterPosition.x, playerPosition.y - monsterPosition.y);
-      const hasOpenAttack = hasOpenAttackPath();
-      const nextState = getMonsterState(distance, hasOpenAttack);
-      if (nextState !== monsterState) {
-        monsterState = nextState;
-        monsterStatus.textContent = monsterStates[monsterState];
-      }
+    function updateMonster(monster, elapsed) {
+      monster.attackCooldownMs = Math.max(0, monster.attackCooldownMs - elapsed);
+      const distance = Math.hypot(playerPosition.x - monster.position.x, playerPosition.y - monster.position.y);
+      const hasOpenAttack = hasOpenAttackPath(monster);
+      const nextState = getMonsterState(monster, distance, hasOpenAttack);
+      monster.state = nextState;
 
-      switch (monsterState) {
+      switch (monster.state) {
         case 'scout': {
-          const target = patrolRoute[patrolIndex];
-          moveMonsterToward(target, scoutSpeed * elapsed / 1000);
-          if (sameTile(monsterPosition, target)) patrolIndex = (patrolIndex + 1) % patrolRoute.length;
+          const target = patrolRoute[monster.patrolIndex];
+          moveMonsterToward(monster, target, scoutSpeed * elapsed / 1000);
+          if (sameTile(monster.position, target)) monster.patrolIndex = (monster.patrolIndex + 1) % patrolRoute.length;
           break;
         }
         case 'chase':
-          moveMonsterToward(playerPosition, chaseSpeed * elapsed / 1000);
+          moveMonsterToward(monster, playerPosition, chaseSpeed * elapsed / 1000);
           break;
         case 'attack':
-          updateMonsterAttack(elapsed, distance, hasOpenAttack);
+          updateMonsterAttack(monster, elapsed, distance, hasOpenAttack);
           break;
       }
-      renderActor(monsterAnchor, monsterPosition.x, monsterPosition.y);
+      renderActor(monster.anchor, monster.position.x, monster.position.y);
     }
 
     function updatePlayerMovement(elapsed) {
@@ -788,53 +849,71 @@
       if (knockback) knockback = updateKnockback(playerPosition, knockback, elapsed);
       else if (health > 0) updatePlayerMovement(elapsed);
       renderPlayer();
-      if (monsterKnockback) {
-        monsterKnockback = updateKnockback(monsterPosition, monsterKnockback, elapsed);
-        renderActor(monsterAnchor, monsterPosition.x, monsterPosition.y);
-        if (!monsterKnockback) {
-          if (monsterHealth === 0) {
-            monsterAnchor.hidden = true;
-            dropExperienceOrb();
+      if (health > 0 && !spawningFinished) updateSpawns(frameTime);
+      for (let index = monsters.length - 1; index >= 0; index -= 1) {
+        const monster = monsters[index];
+        if (monster.emergesAt !== undefined) {
+          if (frameTime >= monster.emergesAt) {
+            monster.emergesAt = undefined;
+            monster.anchor.classList.remove('monster-emerging');
           }
-          else monsterStatus.textContent = monsterStates[monsterState];
+          continue;
         }
-      } else if (health > 0 && monsterHealth > 0) {
-        updateMonster(elapsed);
+        if (monster.knockback) {
+          monster.knockback = updateKnockback(monster.position, monster.knockback, elapsed);
+          renderActor(monster.anchor, monster.position.x, monster.position.y);
+          if (!monster.knockback && monster.hp === 0) {
+            dropExperienceOrb(monster.position);
+            monster.anchor.remove();
+            monster.effect.anchor.remove();
+            monsters.splice(index, 1);
+          }
+        } else if (health > 0) {
+          updateMonster(monster, elapsed);
+        }
       }
-      if (health > 0 && experienceOrb) updateExperienceOrb(elapsed);
-      if (health > 0 || knockback || monsterKnockback) requestAnimationFrame(animateGame);
+
+      const livingCount = monsters.filter((monster) => monster.hp > 0).length;
+      if (monsterCount.textContent !== String(livingCount)) monsterCount.textContent = livingCount;
+      if (health > 0 && spawningFinished && monsters.length === 0 && !roomCleared) {
+        roomCleared = true;
+        roomStatus.textContent = '던전 클리어!';
+      }
+      if (health > 0) updateExperienceOrbs(elapsed);
+      if (health > 0 || knockback || monsters.some((monster) => monster.knockback)) {
+        requestAnimationFrame(animateGame);
+      }
     }
 
-    function dropExperienceOrb() {
+    function dropExperienceOrb(position) {
       const anchor = document.createElement('div');
       anchor.classList.add('actor-anchor', 'experience-orb');
       room.append(anchor);
-      experienceOrb = { ...monsterPosition, anchor, ageMs: 0 };
-      renderActor(anchor, experienceOrb.x, experienceOrb.y);
+      experienceOrbs.push({ ...position, anchor, ageMs: 0 });
+      renderActor(anchor, position.x, position.y);
     }
 
-    function updateExperienceOrb(elapsed) {
-      const orb = experienceOrb;
-      const dx = playerPosition.x - orb.x;
-      const dy = playerPosition.y - orb.y;
-      const distance = Math.hypot(dx, dy);
-      orb.ageMs += elapsed;
+    function updateExperienceOrbs(elapsed) {
+      for (let index = experienceOrbs.length - 1; index >= 0; index -= 1) {
+        const orb = experienceOrbs[index];
+        const dx = playerPosition.x - orb.x;
+        const dy = playerPosition.y - orb.y;
+        const distance = Math.hypot(dx, dy);
+        orb.ageMs += elapsed;
 
-      const pull = monsterHealth === 0 && orb.ageMs >= orbMagnetDelayMs
-        ? orbMagnetSpeed * elapsed / 1000 : 0;
-      if (distance <= orbPickupRange + pull) {
-        experience = Math.min(experience + 1, experienceCapacity);
-        experienceCount.textContent = `${experience} / ${experienceCapacity}`;
-        experienceSlots.children[experience - 1].classList.add('is-filled');
-        orb.anchor.remove();
-        experienceOrb = undefined;
-        return;
-      }
-
-      if (pull > 0) {
-        orb.x += dx / distance * pull;
-        orb.y += dy / distance * pull;
-        renderActor(orb.anchor, orb.x, orb.y);
+        const pull = roomCleared && orb.ageMs >= orbMagnetDelayMs
+          ? orbMagnetSpeed * elapsed / 1000 : 0;
+        if (distance <= orbPickupRange + pull) {
+          experience = Math.min(experience + 1, experienceCapacity);
+          experienceCount.textContent = `${experience} / ${experienceCapacity}`;
+          experienceSlots.children[experience - 1].classList.add('is-filled');
+          orb.anchor.remove();
+          experienceOrbs.splice(index, 1);
+        } else if (pull > 0) {
+          orb.x += dx / distance * pull;
+          orb.y += dy / distance * pull;
+          renderActor(orb.anchor, orb.x, orb.y);
+        }
       }
     }
 
@@ -864,6 +943,8 @@
       velocity.y = 0;
     });
 
+    updateSpawns(roomStartTime);
+    monsterCount.textContent = monsters.length;
     requestAnimationFrame(animateGame);
   </script>
 </body>
