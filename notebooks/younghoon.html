@@ -266,6 +266,25 @@
     .monster-mouth::before { left: 14%; }
     .monster-mouth::after { right: 14%; }
 
+    .monster-health-bar {
+      position: absolute;
+      z-index: 2;
+      top: -.32rem;
+      left: 8%;
+      width: 84%;
+      height: .38rem;
+      appearance: none;
+      overflow: hidden;
+      border: 1px solid #241219;
+      border-radius: .2rem;
+      background: #341a24;
+    }
+
+    .monster-health-bar::-webkit-progress-bar { background: #341a24; }
+    .monster-health-bar::-webkit-progress-value { background: #ff596b; }
+    .monster-health-bar::-moz-progress-bar { background: #ff596b; }
+    .monster-emerging .monster-health-bar { visibility: hidden; }
+
     .room { cursor: crosshair; }
 
     .monster-emerging::before {
@@ -384,6 +403,7 @@
           <span class="monster-mouth"></span>
         </div>
       </div>
+      <progress class="monster-health-bar" aria-label="몬스터 체력"></progress>
     </div>
   </template>
 
@@ -470,8 +490,11 @@
       warning.classList.add('attack-warning');
       warning.hidden = true;
       effect.anchor.append(warning);
+      const healthBar = anchor.querySelector('.monster-health-bar');
+      healthBar.max = monsterMaxHealth;
+      healthBar.value = monsterMaxHealth;
       const monster = {
-        position: { ...point }, anchor, sprite: anchor.firstElementChild, effect, warning,
+        position: { ...point }, anchor, sprite: anchor.firstElementChild, effect, warning, healthBar,
         hp: monsterMaxHealth, state: 'scout', patrolIndex: spawnIndex % patrolRoute.length,
         attackCooldownMs: 0, emergesAt: frameTime + monsterEmergenceMs,
       };
@@ -843,6 +866,7 @@
       target.warning.hidden = true;
       target.sprite.classList.remove('is-winding-up');
       target.hp = Math.max(0, target.hp - playerAttackDamage);
+      target.healthBar.value = target.hp;
     }
 
     function updateMonster(monster, elapsed) {
