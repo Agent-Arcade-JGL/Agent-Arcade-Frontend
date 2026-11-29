@@ -266,7 +266,7 @@
     .monster-mouth::before { left: 14%; }
     .monster-mouth::after { right: 14%; }
 
-    .monster-health-bar {
+    .actor-health-bar {
       position: absolute;
       z-index: 2;
       top: -.32rem;
@@ -280,10 +280,14 @@
       background: #341a24;
     }
 
-    .monster-health-bar::-webkit-progress-bar { background: #341a24; }
-    .monster-health-bar::-webkit-progress-value { background: #ff596b; }
-    .monster-health-bar::-moz-progress-bar { background: #ff596b; }
-    .monster-emerging .monster-health-bar { visibility: hidden; }
+    .actor-health-bar::-webkit-progress-bar { background: #341a24; }
+    .actor-health-bar::-webkit-progress-value { background: #ff596b; }
+    .actor-health-bar::-moz-progress-bar { background: #ff596b; }
+    .player-health-bar { background: #162940; }
+    .player-health-bar::-webkit-progress-bar { background: #162940; }
+    .player-health-bar::-webkit-progress-value { background: #52bcff; }
+    .player-health-bar::-moz-progress-bar { background: #52bcff; }
+    .monster-emerging .actor-health-bar { visibility: hidden; }
 
     .room { cursor: crosshair; }
 
@@ -375,7 +379,7 @@
     <h1>잿빛 지하묘</h1>
     <div id="room" class="room" role="img" aria-label="북쪽 중앙에 문이 있고, 모험가와 뿔 달린 작은 몬스터가 있는 돌 던전 방"></div>
     <p class="controls-hint">WASD로 이동하고, 스페이스바로 대시해 공격을 피하세요. 던전 안을 왼쪽 클릭하면 베기, 반대 베기, 찌르기가 이어집니다.</p>
-    <p class="controls-hint" role="status">플레이어 체력 <span id="health">6 / 6</span> · 남은 몬스터 <span id="monster-count">0</span></p>
+    <p class="controls-hint" role="status">남은 몬스터 <span id="monster-count">0</span></p>
     <p class="controls-hint">생성 종료까지 <span id="room-timer" role="timer">1:00</span> · <span id="room-status" role="status">몬스터 생성 중</span></p>
     <p class="controls-hint" role="status">경험치 <span id="experience-count">0 / 10</span></p>
     <div id="experience-slots" class="experience-slots" aria-hidden="true"></div>
@@ -391,6 +395,7 @@
           </div>
         </div>
       </div>
+      <progress class="actor-health-bar player-health-bar" aria-label="플레이어 체력"></progress>
     </div>
   </template>
 
@@ -403,7 +408,7 @@
           <span class="monster-mouth"></span>
         </div>
       </div>
-      <progress class="monster-health-bar" aria-label="몬스터 체력"></progress>
+      <progress class="actor-health-bar" aria-label="몬스터 체력"></progress>
     </div>
   </template>
 
@@ -490,7 +495,7 @@
       warning.classList.add('attack-warning');
       warning.hidden = true;
       effect.anchor.append(warning);
-      const healthBar = anchor.querySelector('.monster-health-bar');
+      const healthBar = anchor.querySelector('.actor-health-bar');
       healthBar.max = monsterMaxHealth;
       healthBar.value = monsterMaxHealth;
       const monster = {
@@ -549,7 +554,9 @@
     const playerAttackRange = 1.5;
     const comboWindowMs = 700;
     const playerAttackCooldownMs = 300;
-    const healthStatus = document.getElementById('health');
+    const playerHealthBar = playerAnchor.querySelector('.player-health-bar');
+    playerHealthBar.max = maxHealth;
+    playerHealthBar.value = maxHealth;
     const experienceCount = document.getElementById('experience-count');
     const experienceSlots = document.getElementById('experience-slots');
     for (let index = 0; index < experienceCapacity; index += 1) {
@@ -602,8 +609,9 @@
       let dy = 0;
       for (const key of activeKeys) {
         const movement = movementByKey.get(key);
-        dx += movement.dx;
-        dy += movement.dy;
+        // Set은 누른 순서대로 순회하므로 각 축에서 마지막 입력이 우선합니다.
+        if (movement.dx !== 0) dx = movement.dx;
+        if (movement.dy !== 0) dy = movement.dy;
       }
       const length = Math.hypot(dx, dy) || 1;
       return { x: dx / length, y: dy / length };
@@ -764,9 +772,21 @@
       knockback = { dx, dy, elapsed: 0 };
       velocity.x = 0;
       velocity.y = 0;
-      playHitMotion(playerSprite);
+      const flash = 'brightness(1.5) drop-shadow(0 0 .65rem #ff3344)';
+      playerSprite.animate([
+        { filter: flash, transform: reducedMotion.matches ? 'none' : 'scale(1.16, .71)' },
+        { filter: 'brightness(1.2)', transform: reducedMotion.matches ? 'none' : 'scale(.9, 1.08)', offset: .35 },
+        { filter: 'none', transform: 'none' },
+      ], { duration: 290, easing: 'ease-out' });
+      room.animate([
+        { transform: `translate(${dx * 6}px, ${dy * 6}px)` },
+        { transform: `translate(${-dx * 4}px, ${-dy * 4}px)`, offset: .25 },
+        { transform: `translate(${dx * 2}px, ${dy * 2}px)`, offset: .55 },
+        { transform: 'none' },
+      ], { duration: 300, easing: 'ease-out' });
+      navigator.vibrate?.(70);
       health -= 1;
-      healthStatus.textContent = `${health} / ${maxHealth}`;
+      playerHealthBar.value = health;
       if (health === 0) roomStatus.textContent = '패배 · 새로고침으로 다시 시작';
     }
 
