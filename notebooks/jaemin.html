@@ -38,6 +38,19 @@
     .tile:nth-child(3n) { background-color: #5a6e49; }
     .tile:nth-child(7n) { background-color: #4e6241; }
 
+    /* 양발 사이를 시작 타일의 가로 중앙, 위에서 70% 지점에 맞춘다. */
+    .player {
+      position: absolute;
+      z-index: 1;
+      left: 50%;
+      bottom: 30%;
+      height: 120%;
+      width: auto;
+      transform: translateX(-52%);
+      image-rendering: pixelated;
+      pointer-events: none;
+    }
+
     .tile.wall {
       background: linear-gradient(#657166 10%, #4d594f 10% 75%, #364138 75%);
       box-shadow: inset 0 0 0 1px #29332d;
@@ -66,7 +79,7 @@
 </head>
 <body>
   <!-- 타일이 들어갈 방을 만들고 스크린 리더에 배경의 모습을 설명한다. -->
-  <div id="dungeon" role="img" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 잔디 바닥 가장자리에 작은 젤리 자국이 있다."></div>
+  <div id="dungeon" role="img" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 잔디 바닥 가장자리에 작은 젤리 자국이 있다. 붉은 깃털 기사가 서 있다."></div>
 
   <script>
     function createDungeon(width, height) {
@@ -105,6 +118,7 @@
     room.style.gridTemplateRows = `repeat(${dungeon.length}, minmax(0, 1fr))`;
 
     const slimeTraces = new Set(["2,1", "13,2", "1,8", "12,9"]);
+    const playerPosition = "2,2";
 
     // 벽은 이끼로 꾸미고, 안쪽에는 바닥 타일만 배치한다.
     dungeon.forEach((row, y) => {
@@ -118,6 +132,14 @@
         } else if (slimeTraces.has(position)) {
           tile.classList.add("slime-trace");
         }
+        if (position === playerPosition) {
+          const player = document.createElement("img");
+          player.className = "player";
+          player.src = "./smiling-knight.png";
+          player.alt = "";
+          tile.append(player);
+        }
+
         room.append(tile);
       });
     });
