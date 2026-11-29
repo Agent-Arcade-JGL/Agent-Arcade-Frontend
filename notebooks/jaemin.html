@@ -7,6 +7,7 @@
   <title>슬라임 서식지</title>
   <link rel="preload" as="image" href="./smiling-knight-back.png">
   <link rel="preload" as="image" href="./smiling-knight-side.png">
+  <link rel="preload" as="image" href="./smiling-knight-walk.png">
   <style>
     /* 화면에 여유가 있으면 방을 가로·세로 중앙에 배치한다. */
     body {
@@ -51,13 +52,8 @@
       pointer-events: none;
     }
 
-    @media (prefers-reduced-motion: no-preference) {
-      .player.is-walking { animation: walk-bob 150ms ease-in-out infinite alternate; }
-    }
-
-    @keyframes walk-bob {
-      from { translate: 0 0; }
-      to { translate: 0 -5%; }
+    .player-walk {
+      transform: translate(-50%, -100%);
     }
 
     .tile.wall {
@@ -153,11 +149,26 @@
     player.style.height = `${1.2 / rows * 100}%`;
     room.append(player);
 
+    const frameSize = 128;
+    const frameCount = 4;
+    const walkCanvas = document.createElement("canvas");
+    walkCanvas.className = "player player-walk";
+    walkCanvas.width = frameSize;
+    walkCanvas.height = frameSize;
+    walkCanvas.style.width = `${1.2 / columns * 100}%`;
+    walkCanvas.style.height = player.style.height;
+    walkCanvas.hidden = true;
+    room.append(walkCanvas);
+
+    const walkContext = walkCanvas.getContext("2d");
+    const walkSheet = new Image();
+    walkSheet.src = "./smiling-knight-walk.png";
+
     const views = {
-      down: { src: "./smiling-knight.png", offset: "-52%", scale: 1 },
-      up: { src: "./smiling-knight-back.png", offset: "-50%", scale: 1 },
-      left: { src: "./smiling-knight-side.png", offset: "-56%", scale: 1 },
-      right: { src: "./smiling-knight-side.png", offset: "-44%", scale: -1 },
+      down: { src: "./smiling-knight.png", offset: "-52%", scale: 1, row: 0 },
+      up: { src: "./smiling-knight-back.png", offset: "-50%", scale: 1, row: 1 },
+      left: { src: "./smiling-knight-side.png", offset: "-56%", scale: 1, row: 2 },
+      right: { src: "./smiling-knight-side.png", offset: "-44%", scale: -1, row: 2 },
     };
     let facing;
 
@@ -193,6 +204,37 @@
     function placePlayer() {
       player.style.left = `${playerPosition.x / columns * 100}%`;
       player.style.top = `${playerPosition.y / rows * 100}%`;
+      walkCanvas.style.left = player.style.left;
+      walkCanvas.style.top = player.style.top;
+    }
+
+    const tilesPerFrame = 0.36;
+    let walkDistance = 0;
+    let drawnFrame = "";
+
+    function drawWalk(distance) {
+      // 실제로 이동했을 때만 발을 내딛고, 멈추면 기본 자세로 돌아간다.
+      const walking = Boolean(distance && walkContext && walkSheet.complete && walkSheet.naturalWidth);
+      player.hidden = walking;
+      walkCanvas.hidden = !walking;
+      if (!walking) {
+        walkDistance = 0;
+        return;
+      }
+
+      const column = Math.floor(walkDistance / tilesPerFrame);
+      walkDistance = (walkDistance + distance) % (tilesPerFrame * frameCount);
+      const frame = `${facing}:${column}`;
+      if (drawnFrame === frame) return;
+      drawnFrame = frame;
+
+      // 방향과 걸음 순서로 선택한 한 프레임만 캔버스에 그린다.
+      const { row, scale } = views[facing];
+      walkContext.clearRect(0, 0, frameSize, frameSize);
+      walkContext.setTransform(scale, 0, 0, 1, scale === -1 ? frameSize : 0, 0);
+      walkContext.drawImage(walkSheet, column * frameSize, row * frameSize, frameSize, frameSize,
+        0, 0, frameSize, frameSize);
+      walkContext.resetTransform();
     }
 
     // 발 주변의 작은 사각형이 바닥에만 닿을 때 이동할 수 있다.
@@ -233,9 +275,9 @@
         showFacing(direction);
       }
 
-      const moving = oldX !== playerPosition.x || oldY !== playerPosition.y;
-      player.classList.toggle("is-walking", moving);
-      if (moving) placePlayer();
+      const moved = Math.hypot(playerPosition.x - oldX, playerPosition.y - oldY);
+      drawWalk(moved);
+      if (moved) placePlayer();
       requestAnimationFrame(update);
     }
 
