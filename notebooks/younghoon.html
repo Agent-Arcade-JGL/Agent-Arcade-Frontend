@@ -111,6 +111,45 @@
       inset: 5%;
     }
 
+    .player-anchor.is-dashing::before {
+      position: absolute;
+      inset: 18% -42%;
+      background: linear-gradient(90deg, transparent 3%, #2670ffb0 38%, #69ddff 69%, #f0feff 92%);
+      clip-path: polygon(0 48%, 49% 37%, 22% 22%, 71% 23%, 61% 7%, 94% 31%, 100% 50%, 94% 68%, 62% 93%, 72% 75%, 25% 77%, 49% 61%);
+      transform: rotate(var(--dash-angle)) translateX(-35%);
+      content: "";
+    }
+
+    .player-anchor.is-dashing::after {
+      position: absolute;
+      inset: 6%;
+      border: 2px solid #b3f5ff;
+      border-radius: 50%;
+      box-shadow: 0 0 .8rem #56cfff, inset 0 0 .45rem #56cfff;
+      animation: dash-burst var(--dash-duration) ease-out both;
+      content: "";
+    }
+
+    @keyframes dash-burst {
+      from { transform: scale(.55); opacity: .95; }
+      to { transform: scale(1.75); opacity: 0; }
+    }
+
+    .player-anchor.is-dashing .player {
+      filter: brightness(1.5) drop-shadow(0 0 .3rem #71dfff);
+    }
+
+    .dash-afterimage {
+      opacity: 0;
+      filter: grayscale(1) brightness(1.5) sepia(1) hue-rotate(145deg) saturate(4)
+        drop-shadow(0 0 .35rem #65e7ff);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .player-anchor.is-dashing::before { display: none; }
+      .player-anchor.is-dashing::after { animation: none; }
+    }
+
     .player::before {
       position: absolute;
       inset: 55% 22% 0;
@@ -316,7 +355,7 @@
   <main>
     <h1>잿빛 지하묘</h1>
     <div id="room" class="room" role="img" aria-label="북쪽 중앙에 문이 있고, 모험가와 뿔 달린 작은 몬스터가 있는 돌 던전 방"></div>
-    <p class="controls-hint">WASD로 이동하고, 던전 안을 왼쪽 클릭해 공격하세요. 연속으로 클릭하면 베기, 반대 베기, 찌르기가 이어집니다. 주황색 공격 범위는 옆으로 피할 수 있습니다.</p>
+    <p class="controls-hint">WASD로 이동하고, 스페이스바로 대시해 공격을 피하세요. 던전 안을 왼쪽 클릭하면 베기, 반대 베기, 찌르기가 이어집니다.</p>
     <p class="controls-hint" role="status">플레이어 체력 <span id="health">6 / 6</span> · 남은 몬스터 <span id="monster-count">0</span></p>
     <p class="controls-hint">생성 종료까지 <span id="room-timer" role="timer">1:00</span> · <span id="room-status" role="status">몬스터 생성 중</span></p>
     <p class="controls-hint" role="status">경험치 <span id="experience-count">0 / 10</span></p>
@@ -519,6 +558,14 @@
     const maxFrameElapsedMs = 50;
     const stopSpeed = 0.02;
     const velocity = { x: 0, y: 0 };
+    const dashDurationMs = 180;
+    const dashCooldownMs = 900;
+    const dashDistance = 1.65;
+    const dashAfterimageSpacing = 0.38;
+    const dashAfterimageDurationMs = 420;
+    let facing = { x: 0, y: -1 };
+    let dash;
+    let nextDashAt = 0;
     let queuedKey;
     const roomStartTime = performance.now();
     let previousFrameTime = roomStartTime;
@@ -720,7 +767,7 @@
       const offsetY = playerPosition.y - monster.position.y;
       const forward = offsetX * dx + offsetY * dy;
       const sideways = offsetY * dx - offsetX * dy;
-      const hit = hasOpenAttack && forward >= 0 && forward <= attackRange && Math.abs(sideways) <= attackHalfWidth;
+      const hit = !dash && hasOpenAttack && forward >= 0 && forward <= attackRange && Math.abs(sideways) <= attackHalfWidth;
       if (hit) hitPlayer(dx, dy);
     }
 
@@ -822,8 +869,54 @@
       renderActor(monster.anchor, monster.position.x, monster.position.y);
     }
 
+    function startDash() {
+      const now = performance.now();
+      if (health === 0 || knockback || dash || now < nextDashAt) return;
+      const direction = getInputDirection();
+      if (direction.x || direction.y) facing = direction;
+      dash = { ...facing, remainingMs: dashDurationMs, lastAfterimage: { ...playerPosition } };
+      nextDashAt = now + dashCooldownMs;
+      velocity.x = 0;
+      velocity.y = 0;
+      playerAnchor.style.setProperty('--dash-angle', `${Math.atan2(dash.y, dash.x)}rad`);
+      playerAnchor.style.setProperty('--dash-duration', `${dashDurationMs}ms`);
+      playerAnchor.classList.add('is-dashing');
+      leaveDashAfterimage();
+    }
+
+    function leaveDashAfterimage() {
+      const afterimage = document.createElement('div');
+      afterimage.classList.add('actor-anchor', 'dash-afterimage');
+      afterimage.setAttribute('aria-hidden', 'true');
+      afterimage.append(playerSprite.cloneNode(true));
+      renderActor(afterimage, playerPosition.x, playerPosition.y);
+      room.append(afterimage);
+      const fade = afterimage.animate([
+        { opacity: 0.85 }, { opacity: 0.65, offset: 0.3 }, { opacity: 0 },
+      ], { duration: dashAfterimageDurationMs, easing: 'ease-out' });
+      fade.onfinish = () => afterimage.remove();
+    }
+
+    function updateDash(elapsed) {
+      const duration = Math.min(elapsed, dash.remainingMs);
+      const distance = dashDistance * duration / dashDurationMs;
+      if (!moveAlongAxis(playerPosition, 'x', dash.x * distance)) dash.x = 0;
+      if (!moveAlongAxis(playerPosition, 'y', dash.y * distance)) dash.y = 0;
+      const last = dash.lastAfterimage;
+      if (Math.hypot(playerPosition.x - last.x, playerPosition.y - last.y) >= dashAfterimageSpacing) {
+        leaveDashAfterimage();
+        dash.lastAfterimage = { ...playerPosition };
+      }
+      dash.remainingMs -= duration;
+      if (dash.remainingMs === 0 || (!dash.x && !dash.y)) {
+        dash = undefined;
+        playerAnchor.classList.remove('is-dashing');
+      }
+    }
+
     function updatePlayerMovement(elapsed) {
       const direction = getInputDirection();
+      if (direction.x || direction.y) facing = direction;
       const response = 1 - Math.exp(-elapsed / movementResponseMs);
       const seconds = elapsed / 1000;
       for (const axis of ['x', 'y']) {
@@ -847,6 +940,7 @@
       }
 
       if (knockback) knockback = updateKnockback(playerPosition, knockback, elapsed);
+      else if (dash) updateDash(elapsed);
       else if (health > 0) updatePlayerMovement(elapsed);
       renderPlayer();
       if (health > 0 && !spawningFinished) updateSpawns(frameTime);
@@ -921,6 +1015,11 @@
 
     document.addEventListener('keydown', (event) => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.code === 'Space') {
+        event.preventDefault();
+        if (!event.repeat) startDash();
+        return;
+      }
       const key = event.key.toLowerCase();
       if (!movementByKey.has(key)) return;
 
