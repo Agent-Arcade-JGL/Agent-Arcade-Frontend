@@ -377,6 +377,7 @@
 <body>
   <main>
     <h1>잿빛 지하묘</h1>
+    <p class="controls-hint">던전 방 <span id="room-number">1 / 5</span></p>
     <div id="room" class="room" role="img" aria-label="북쪽 중앙에 문이 있고, 모험가와 뿔 달린 작은 몬스터가 있는 돌 던전 방"></div>
     <p class="controls-hint">WASD로 이동하고, 스페이스바로 대시해 공격을 피하세요. 던전 안을 왼쪽 클릭하면 베기, 반대 베기, 찌르기가 이어집니다.</p>
     <p class="controls-hint" role="status">남은 몬스터 <span id="monster-count">0</span></p>
@@ -431,8 +432,15 @@
     ];
 
     // 지도 기호에 대응하는 CSS 클래스를 한곳에서 관리합니다.
-    const tileTypes = { '#': 'wall', '.': 'floor', D: 'door' };
+    const tileTypes = { '#': 'wall', '.': 'floor', D: 'wall' };
     const room = document.getElementById('room');
+    const roomNumberStatus = document.getElementById('room-number');
+    const stageRoomCount = 5;
+    let roomNumber = 1;
+    let roomCleared = false;
+    const exitY = roomMap.findIndex((row) => row.includes('D'));
+    const exitX = roomMap[exitY].indexOf('D');
+    let exitTile;
     room.style.setProperty('--columns', roomMap[0].length);
 
     // 바깥 반복문은 행을, 안쪽 반복문은 그 행의 칸을 순회합니다.
@@ -441,15 +449,18 @@
       for (const symbol of row) {
         const tile = document.createElement('div');
         tile.classList.add('tile', tileTypes[symbol]);
+        if (symbol === 'D') exitTile = tile;
         room.append(tile);
       }
     }
 
     function isFloor(x, y) {
-      return roomMap[y]?.[x] === '.';
+      const symbol = roomMap[y]?.[x];
+      return symbol === '.' || (symbol === 'D' && roomCleared && roomNumber < stageRoomCount);
     }
 
-    const playerPosition = { x: 6, y: 7 };
+    const playerStart = { x: 6, y: 7 };
+    const playerPosition = { ...playerStart };
     if (!isFloor(playerPosition.x, playerPosition.y)) {
       throw new Error('캐릭터 시작 위치는 바닥 타일이어야 합니다.');
     }
@@ -471,7 +482,6 @@
     const monsterCount = document.getElementById('monster-count');
     let nextSpawnMs = 0;
     let spawningFinished = false;
-    let roomCleared = false;
 
     function createAttackEffect() {
       const anchor = document.createElement('div');
@@ -597,7 +607,7 @@
     let dash;
     let nextDashAt = 0;
     let queuedKey;
-    const roomStartTime = performance.now();
+    let roomStartTime = performance.now();
     let previousFrameTime = roomStartTime;
 
     function getInputDirection() {
@@ -1015,12 +1025,43 @@
       if (monsterCount.textContent !== String(livingCount)) monsterCount.textContent = livingCount;
       if (health > 0 && spawningFinished && monsters.length === 0 && !roomCleared) {
         roomCleared = true;
-        roomStatus.textContent = '던전 클리어!';
+        if (roomNumber < stageRoomCount) {
+          exitTile.classList.replace('wall', 'door');
+          roomStatus.textContent = '방 클리어! 북쪽 문으로 이동하세요';
+        } else {
+          roomStatus.textContent = '스테이지 클리어!';
+        }
       }
-      if (health > 0) updateExperienceOrbs(elapsed);
+      if (health > 0) {
+        updateExperienceOrbs(elapsed);
+        const atExit = Math.round(playerPosition.x) === exitX && Math.round(playerPosition.y) === exitY;
+        if (roomCleared && roomNumber < stageRoomCount && atExit) enterNextRoom(frameTime);
+      }
       if (health > 0 || knockback || monsters.some((monster) => monster.knockback)) {
         requestAnimationFrame(animateGame);
       }
+    }
+
+    function enterNextRoom(frameTime) {
+      // 출구로 먼저 들어가도 클리어 보상을 다음 방으로 가져갑니다.
+      while (experienceOrbs.length > 0) collectExperienceOrb(experienceOrbs.length - 1);
+      roomNumber += 1;
+      roomNumberStatus.textContent = `${roomNumber} / ${stageRoomCount}`;
+      roomCleared = false;
+      spawningFinished = false;
+      nextSpawnMs = 0;
+      roomStartTime = frameTime;
+      exitTile.classList.replace('door', 'wall');
+      roomStatus.textContent = '몬스터 생성 중';
+      Object.assign(playerPosition, playerStart);
+      velocity.x = 0;
+      velocity.y = 0;
+      dash = undefined;
+      playerAnchor.classList.remove('is-dashing');
+      comboStep = 0;
+      renderPlayer();
+      updateSpawns(frameTime);
+      monsterCount.textContent = monsters.length;
     }
 
     function dropExperienceOrb(position) {
@@ -1029,6 +1070,14 @@
       room.append(anchor);
       experienceOrbs.push({ ...position, anchor, ageMs: 0 });
       renderActor(anchor, position.x, position.y);
+    }
+
+    function collectExperienceOrb(index) {
+      experience = Math.min(experience + 1, experienceCapacity);
+      experienceCount.textContent = `${experience} / ${experienceCapacity}`;
+      experienceSlots.children[experience - 1].classList.add('is-filled');
+      experienceOrbs[index].anchor.remove();
+      experienceOrbs.splice(index, 1);
     }
 
     function updateExperienceOrbs(elapsed) {
@@ -1042,11 +1091,7 @@
         const pull = roomCleared && orb.ageMs >= orbMagnetDelayMs
           ? orbMagnetSpeed * elapsed / 1000 : 0;
         if (distance <= orbPickupRange + pull) {
-          experience = Math.min(experience + 1, experienceCapacity);
-          experienceCount.textContent = `${experience} / ${experienceCapacity}`;
-          experienceSlots.children[experience - 1].classList.add('is-filled');
-          orb.anchor.remove();
-          experienceOrbs.splice(index, 1);
+          collectExperienceOrb(index);
         } else if (pull > 0) {
           orb.x += dx / distance * pull;
           orb.y += dy / distance * pull;
