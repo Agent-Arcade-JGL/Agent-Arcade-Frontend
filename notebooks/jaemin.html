@@ -5,6 +5,8 @@
   <!-- 모바일에서도 기기의 화면 너비를 기준으로 배치한다. -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>슬라임 서식지</title>
+  <link rel="preload" as="image" href="./smiling-knight-back.png">
+  <link rel="preload" as="image" href="./smiling-knight-side.png">
   <style>
     /* 화면에 여유가 있으면 방을 가로·세로 중앙에 배치한다. */
     body {
@@ -20,6 +22,7 @@
 
     /* 단순한 색과 도형으로 이끼 유적을 타일마다 그린다. */
     #dungeon {
+      position: relative;
       display: grid;
       /* 화면이 좁으면 던전의 너비도 줄인다. */
       width: min(100%, 600px);
@@ -38,17 +41,23 @@
     .tile:nth-child(3n) { background-color: #5a6e49; }
     .tile:nth-child(7n) { background-color: #4e6241; }
 
-    /* 양발 사이를 시작 타일의 가로 중앙, 위에서 70% 지점에 맞춘다. */
+    /* 양발 위치를 기준으로 이미지를 위쪽에 그린다. */
     .player {
       position: absolute;
       z-index: 1;
-      left: 50%;
-      bottom: 30%;
-      height: 120%;
       width: auto;
-      transform: translateX(-52%);
+      transform: translate(var(--foot-offset, -52%), -100%) scaleX(var(--facing-scale, 1));
       image-rendering: pixelated;
       pointer-events: none;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .player.is-walking { animation: walk-bob 150ms ease-in-out infinite alternate; }
+    }
+
+    @keyframes walk-bob {
+      from { translate: 0 0; }
+      to { translate: 0 -5%; }
     }
 
     .tile.wall {
@@ -134,42 +143,105 @@
       });
     });
 
-    const playerPosition = { x: 2, y: 2 };
+    const columns = dungeon[0].length;
+    const rows = dungeon.length;
+    // (2, 2) 타일의 가로 중앙, 위에서 70% 지점에 발을 맞춘다.
+    const playerPosition = { x: 2.5, y: 2.7 };
     const player = document.createElement("img");
     player.className = "player";
-    player.src = "./smiling-knight.png";
     player.alt = "";
+    player.style.height = `${1.2 / rows * 100}%`;
+    room.append(player);
 
-    // 기사 이미지를 현재 칸으로 옮겨 발 위치와 크기를 유지한다.
-    function placePlayer() {
-      const index = playerPosition.y * dungeon[0].length + playerPosition.x;
-      room.children[index].append(player);
+    const views = {
+      down: { src: "./smiling-knight.png", offset: "-52%", scale: 1 },
+      up: { src: "./smiling-knight-back.png", offset: "-50%", scale: 1 },
+      left: { src: "./smiling-knight-side.png", offset: "-56%", scale: 1 },
+      right: { src: "./smiling-knight-side.png", offset: "-44%", scale: -1 },
+    };
+    let facing;
+
+    // 좌우 옆모습은 같은 이미지를 좌우 반전하여 그린다.
+    function showFacing(direction) {
+      if (facing === direction) return;
+      facing = direction;
+      const view = views[direction];
+      if (player.getAttribute("src") !== view.src) player.src = view.src;
+      player.style.setProperty("--foot-offset", view.offset);
+      player.style.setProperty("--facing-scale", view.scale);
     }
 
     const movementKeys = new Map([
-      ["ArrowUp", [0, -1]], ["KeyW", [0, -1]],
-      ["ArrowLeft", [-1, 0]], ["KeyA", [-1, 0]],
-      ["ArrowDown", [0, 1]], ["KeyS", [0, 1]],
-      ["ArrowRight", [1, 0]], ["KeyD", [1, 0]],
+      ["ArrowUp", "up"], ["KeyW", "up"],
+      ["ArrowLeft", "left"], ["KeyA", "left"],
+      ["ArrowDown", "down"], ["KeyS", "down"],
+      ["ArrowRight", "right"], ["KeyD", "right"],
     ]);
+    const heldKeys = new Set();
 
     document.addEventListener("keydown", (event) => {
-      const direction = movementKeys.get(event.code);
-      if (!direction || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (!movementKeys.has(event.code) || event.altKey || event.ctrlKey || event.metaKey) return;
       event.preventDefault();
-
-      const [dx, dy] = direction;
-      const x = playerPosition.x + dx;
-      const y = playerPosition.y + dy;
-
-      // 젤리 자국이 있는 바닥은 지나갈 수 있고, 벽에서는 멈춘다.
-      if (dungeon[y]?.[x] !== ".") return;
-      playerPosition.x = x;
-      playerPosition.y = y;
-      placePlayer();
+      heldKeys.add(event.code);
+    });
+    document.addEventListener("keyup", (event) => heldKeys.delete(event.code));
+    window.addEventListener("blur", () => heldKeys.clear());
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) heldKeys.clear();
     });
 
+    function placePlayer() {
+      player.style.left = `${playerPosition.x / columns * 100}%`;
+      player.style.top = `${playerPosition.y / rows * 100}%`;
+    }
+
+    // 발 주변의 작은 사각형이 바닥에만 닿을 때 이동할 수 있다.
+    function canStand(x, y) {
+      const left = Math.floor(x - 0.22);
+      const right = Math.floor(x + 0.22);
+      const top = Math.floor(y - 0.16);
+      const bottom = Math.floor(y + 0.16);
+      return dungeon[top]?.[left] === "." && dungeon[top]?.[right] === "." &&
+        dungeon[bottom]?.[left] === "." && dungeon[bottom]?.[right] === ".";
+    }
+
+    const speed = 4.5; // 초당 이동 거리, 타일 단위
+    let previousTime;
+    function update(now) {
+      const seconds = Math.min((now - (previousTime ?? now)) / 1000, 0.05);
+      previousTime = now;
+      const directions = [...heldKeys].map((key) => movementKeys.get(key));
+      const dx = Number(directions.includes("right")) - Number(directions.includes("left"));
+      const dy = Number(directions.includes("down")) - Number(directions.includes("up"));
+
+      const oldX = playerPosition.x;
+      const oldY = playerPosition.y;
+      if (dx || dy) {
+        // 대각선 속도를 맞추고, 한 축이 벽에 막혀도 다른 축으로는 이동한다.
+        const distance = speed * seconds / Math.hypot(dx, dy);
+        const x = oldX + dx * distance;
+        const y = oldY + dy * distance;
+        if (canStand(x, oldY)) playerPosition.x = x;
+        if (canStand(playerPosition.x, y)) playerPosition.y = y;
+
+        const horizontal = dx > 0 ? "right" : "left";
+        const vertical = dy > 0 ? "down" : "up";
+        // 대각선에서는 마지막으로 누른 방향을 보여 준다.
+        const direction = directions.findLast((value) =>
+          (dx && value === horizontal) || (dy && value === vertical)
+        );
+        showFacing(direction);
+      }
+
+      const moving = oldX !== playerPosition.x || oldY !== playerPosition.y;
+      player.classList.toggle("is-walking", moving);
+      if (moving) placePlayer();
+      requestAnimationFrame(update);
+    }
+
+    showFacing("down");
     placePlayer();
+    requestAnimationFrame(update);
   </script>
 </body>
 </html>
