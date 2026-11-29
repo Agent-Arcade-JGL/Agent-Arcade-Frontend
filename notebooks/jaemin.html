@@ -8,6 +8,7 @@
   <link rel="preload" as="image" href="./smiling-knight-back.png">
   <link rel="preload" as="image" href="./smiling-knight-side.png">
   <link rel="preload" as="image" href="./smiling-knight-walk.png">
+  <link rel="preload" as="image" href="./smiling-knight-attack.png">
   <style>
     /* 화면에 여유가 있으면 방을 가로·세로 중앙에 배치한다. */
     body {
@@ -54,6 +55,18 @@
 
     .player-walk {
       transform: translate(-50%, -100%);
+    }
+
+    .sword-wave {
+      position: absolute;
+      z-index: 2;
+      box-sizing: border-box;
+      border-radius: 50%;
+      border-right: 3px solid #eaffff;
+      box-shadow: inset -2px 0 #84dedc;
+      filter: drop-shadow(1px 0 2px #80e6de);
+      transform: translate(-50%, -50%) rotate(var(--wave-angle));
+      pointer-events: none;
     }
 
     .tile.wall {
@@ -141,21 +154,23 @@
 
     const columns = dungeon[0].length;
     const rows = dungeon.length;
+    const playerHeight = 1.2; // 타일 단위
     // (2, 2) 타일의 가로 중앙, 위에서 70% 지점에 발을 맞춘다.
     const playerPosition = { x: 2.5, y: 2.7 };
     const player = document.createElement("img");
     player.className = "player";
     player.alt = "";
-    player.style.height = `${1.2 / rows * 100}%`;
+    player.style.height = `${playerHeight / rows * 100}%`;
     room.append(player);
 
     const frameSize = 128;
     const frameCount = 4;
+    const attackFrameWidth = 208;
     const walkCanvas = document.createElement("canvas");
     walkCanvas.className = "player player-walk";
     walkCanvas.width = frameSize;
     walkCanvas.height = frameSize;
-    walkCanvas.style.width = `${1.2 / columns * 100}%`;
+    walkCanvas.style.width = `${playerHeight / columns * 100}%`;
     walkCanvas.style.height = player.style.height;
     walkCanvas.hidden = true;
     room.append(walkCanvas);
@@ -163,6 +178,8 @@
     const walkContext = walkCanvas.getContext("2d");
     const walkSheet = new Image();
     walkSheet.src = "./smiling-knight-walk.png";
+    const attackSheet = new Image();
+    attackSheet.src = "./smiling-knight-attack.png";
 
     const views = {
       down: { src: "./smiling-knight.png", offset: "-52%", scale: 1, row: 0 },
@@ -212,29 +229,90 @@
     let walkDistance = 0;
     let drawnFrame = "";
 
-    function drawWalk(distance) {
-      // 실제로 이동했을 때만 발을 내딛고, 멈추면 기본 자세로 돌아간다.
-      const walking = Boolean(distance && walkContext && walkSheet.complete && walkSheet.naturalWidth);
-      player.hidden = walking;
-      walkCanvas.hidden = !walking;
-      if (!walking) {
-        walkDistance = 0;
-        return;
-      }
-
-      const column = Math.floor(walkDistance / tilesPerFrame);
-      walkDistance = (walkDistance + distance) % (tilesPerFrame * frameCount);
-      const frame = `${facing}:${column}`;
+    function drawMotion(sheet, column, view, width = frameSize) {
+      const visible = Boolean(walkContext && sheet?.complete && sheet.naturalWidth);
+      player.hidden = visible;
+      walkCanvas.hidden = !visible;
+      if (!visible) return;
+      const { row, scale } = view;
+      const frame = `${sheet.src}:${row}:${scale}:${column}`;
       if (drawnFrame === frame) return;
       drawnFrame = frame;
 
-      // 방향과 걸음 순서로 선택한 한 프레임만 캔버스에 그린다.
-      const { row, scale } = views[facing];
-      walkContext.clearRect(0, 0, frameSize, frameSize);
-      walkContext.setTransform(scale, 0, 0, 1, scale === -1 ? frameSize : 0, 0);
-      walkContext.drawImage(walkSheet, column * frameSize, row * frameSize, frameSize, frameSize,
-        0, 0, frameSize, frameSize);
+      // 검을 뻗은 자세까지 담도록 공격 프레임에만 넓은 캔버스를 사용한다.
+      if (walkCanvas.width !== width) {
+        walkCanvas.width = width;
+        walkCanvas.style.width = `${width / frameSize * playerHeight / columns * 100}%`;
+      }
+      walkContext.clearRect(0, 0, width, frameSize);
+      walkContext.setTransform(scale, 0, 0, 1, scale === -1 ? width : 0, 0);
+      walkContext.drawImage(sheet, column * width, row * frameSize, width, frameSize,
+        0, 0, width, frameSize);
       walkContext.resetTransform();
+    }
+
+    // 오른쪽부터 시계 방향으로 여덟 자세를 배치한다.
+    // 오른쪽 대각선은 왼쪽 대각선의 스프라이트를 반전한다.
+    const attackViews = [
+      views.right, { row: 3, scale: -1 }, views.down, { row: 3, scale: 1 },
+      views.left, { row: 4, scale: 1 }, views.up, { row: 4, scale: -1 },
+    ];
+    const swingTime = 95;
+    const followThroughTime = 175;
+    const attackDuration = 310;
+    const waveRange = playerHeight * 1.5;
+    let attack;
+    let wave;
+
+    room.addEventListener("pointerdown", (event) => {
+      if (event.pointerType !== "mouse" || event.button !== 0 || attack) return;
+      const rect = room.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      // 화면 좌표를 타일 좌표로 바꾼 뒤 클릭 지점의 각도를 구한다.
+      const dx = (event.clientX - rect.left) / rect.width * columns - playerPosition.x;
+      const dy = (event.clientY - rect.top) / rect.height * rows - playerPosition.y;
+      const length = Math.hypot(dx, dy);
+      if (!length) return;
+
+      const angle = Math.atan2(dy, dx);
+      const sector = (Math.round(angle / (Math.PI / 4)) + 8) % 8;
+      attack = {
+        started: performance.now(), view: attackViews[sector],
+        dx: dx / length, dy: dy / length, angle, released: false,
+      };
+    });
+
+    function launchWave() {
+      wave?.element.remove();
+      const element = document.createElement("div");
+      element.className = "sword-wave";
+      element.setAttribute("aria-hidden", "true");
+      element.style.width = `${0.55 / columns * 100}%`;
+      element.style.height = `${0.95 / rows * 100}%`;
+      element.style.setProperty("--wave-angle", `${attack.angle}rad`);
+      room.append(element);
+      wave = { element, dx: attack.dx, dy: attack.dy,
+        x: playerPosition.x, y: playerPosition.y, traveled: 0 };
+    }
+
+    function updateWave(seconds) {
+      if (!wave) return;
+      const step = Math.min(8.5 * seconds, waveRange - wave.traveled);
+      const x = wave.x + wave.dx * step;
+      const y = wave.y + wave.dy * step;
+      wave.traveled += step;
+      if (wave.traveled >= waveRange ||
+          dungeon[Math.floor(y + wave.dy * 0.2)]?.[Math.floor(x + wave.dx * 0.2)] !== ".") {
+        wave.element.remove();
+        wave = null;
+        return;
+      }
+      wave.x = x;
+      wave.y = y;
+      wave.element.style.left = `${x / columns * 100}%`;
+      wave.element.style.top = `${y / rows * 100}%`;
+      wave.element.style.opacity = Math.min(1, (waveRange - wave.traveled) / 0.5);
     }
 
     // 발 주변의 작은 사각형이 바닥에만 닿을 때 이동할 수 있다.
@@ -276,7 +354,24 @@
       }
 
       const moved = Math.hypot(playerPosition.x - oldX, playerPosition.y - oldY);
-      drawWalk(moved);
+      if (attack && now - attack.started >= attackDuration) attack = null;
+      if (attack) {
+        const age = now - attack.started;
+        const column = age < swingTime ? 0 : age < followThroughTime ? 1 : 2;
+        walkDistance = 0;
+        drawMotion(attackSheet, column, attack.view, attackFrameWidth);
+        if (column > 0 && !attack.released) {
+          attack.released = true;
+          launchWave();
+        }
+      } else if (moved) {
+        drawMotion(walkSheet, Math.floor(walkDistance / tilesPerFrame), views[facing]);
+        walkDistance = (walkDistance + moved) % (tilesPerFrame * frameCount);
+      } else {
+        walkDistance = 0;
+        drawMotion(null);
+      }
+      updateWave(seconds);
       if (moved) placePlayer();
       requestAnimationFrame(update);
     }
