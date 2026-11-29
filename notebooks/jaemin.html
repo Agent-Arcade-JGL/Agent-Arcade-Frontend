@@ -2,6 +2,8 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
+  <!-- 모바일에서도 기기의 화면 너비를 기준으로 배치한다. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>규칙 기반 던전</title>
   <style>
     /* 화면에 여유가 있으면 방을 가로·세로 중앙에 배치한다. */
@@ -12,28 +14,28 @@
       box-sizing: border-box;
       margin: 0;
       padding: 9px 12px;
-      background: #111922;
+      /* 방 바깥은 중앙이 밝고 가장자리가 어두운 남색으로 채운다. */
+      background: radial-gradient(ellipse at center, #1b2734, #101721 75%);
     }
 
-    /* 타일을 격자로 배치하고, 바닥색과 둥근 모서리를 적용한다. */
+    /* 기존 타일 격자에 이끼 유적의 벽과 바닥을 그린다. */
     #dungeon {
       display: grid;
-      width: max-content;
+      /* 화면이 좁으면 너비를 줄이고 배경 이미지의 3:2 비율을 유지한다. */
+      width: min(100%, 600px);
+      aspect-ratio: 3 / 2;
       overflow: hidden;
       border-radius: 8px;
-      background: #233341;
+      /* 같은 폴더의 이미지를 방 전체에 한 번만 그린다. 로드 전에는 녹색을 표시한다. */
+      background: #52683d url("./moss-dungeon.png") center / 100% 100% no-repeat;
+      /* 던전 아래에 그림자를 넣어 바깥 배경과 구분한다. */
+      box-shadow: 0 16px 45px #060b1280;
     }
-
-    /* 방의 안쪽 가장자리에 20px 두께의 벽을 그린다. */
-    #dungeon {
-      box-shadow: inset 0 0 0 20px #3e5263;
-    }
-    
   </style>
 </head>
 <body>
-  <!-- 던전 타일을 추가할 영역을 만든다. -->
-  <div id="dungeon" role="img" aria-label="벽으로 둘러싸인 사각형 던전 방"></div>
+  <!-- 타일이 들어갈 방을 만들고 스크린 리더에 배경의 모습을 설명한다. -->
+  <div id="dungeon" role="img" aria-label="이끼 낀 돌벽으로 둘러싸인 잔디 던전. 모서리에 푸른 수정과 작은 연못이 있다."></div>
 
   <script>
     function createDungeon(width, height) {
@@ -66,12 +68,11 @@
 
     const room = document.getElementById("dungeon");
 
-    // 벽과 바닥을 포함한 모든 칸을 가로·세로 40px로 지정한다.
-    const tileSize = 40;
-    room.style.gridTemplateColumns = `repeat(${dungeon[0].length}, ${tileSize}px)`;
-    room.style.gridTemplateRows = `repeat(${dungeon.length}, ${tileSize}px)`;
+    // 방의 너비를 15개 열에, 높이를 10개 행에 균등하게 나눈다.
+    room.style.gridTemplateColumns = `repeat(${dungeon[0].length}, minmax(0, 1fr))`;
+    room.style.gridTemplateRows = `repeat(${dungeon.length}, minmax(0, 1fr))`;
 
-    // 던전의 각 칸을 만들고, 벽에만 벽 색상을 적용한다.
+    // 던전의 각 칸을 만들고 벽 타일을 구분한다.
     for (const row of dungeon) {
       for (const cell of row) {
         const tile = document.createElement("div");
