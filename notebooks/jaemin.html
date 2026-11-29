@@ -118,8 +118,6 @@
     room.style.gridTemplateRows = `repeat(${dungeon.length}, minmax(0, 1fr))`;
 
     const slimeTraces = new Set(["2,1", "13,2", "1,8", "12,9"]);
-    const playerPosition = "2,2";
-
     // 벽은 이끼로 꾸미고, 안쪽에는 바닥 타일만 배치한다.
     dungeon.forEach((row, y) => {
       row.forEach((cell, x) => {
@@ -132,17 +130,46 @@
         } else if (slimeTraces.has(position)) {
           tile.classList.add("slime-trace");
         }
-        if (position === playerPosition) {
-          const player = document.createElement("img");
-          player.className = "player";
-          player.src = "./smiling-knight.png";
-          player.alt = "";
-          tile.append(player);
-        }
-
         room.append(tile);
       });
     });
+
+    const playerPosition = { x: 2, y: 2 };
+    const player = document.createElement("img");
+    player.className = "player";
+    player.src = "./smiling-knight.png";
+    player.alt = "";
+
+    // 기사 이미지를 현재 칸으로 옮겨 발 위치와 크기를 유지한다.
+    function placePlayer() {
+      const index = playerPosition.y * dungeon[0].length + playerPosition.x;
+      room.children[index].append(player);
+    }
+
+    const movementKeys = new Map([
+      ["ArrowUp", [0, -1]], ["KeyW", [0, -1]],
+      ["ArrowLeft", [-1, 0]], ["KeyA", [-1, 0]],
+      ["ArrowDown", [0, 1]], ["KeyS", [0, 1]],
+      ["ArrowRight", [1, 0]], ["KeyD", [1, 0]],
+    ]);
+
+    document.addEventListener("keydown", (event) => {
+      const direction = movementKeys.get(event.code);
+      if (!direction || event.altKey || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+
+      const [dx, dy] = direction;
+      const x = playerPosition.x + dx;
+      const y = playerPosition.y + dy;
+
+      // 젤리 자국이 있는 바닥은 지나갈 수 있고, 벽에서는 멈춘다.
+      if (dungeon[y]?.[x] !== ".") return;
+      playerPosition.x = x;
+      playerPosition.y = y;
+      placePlayer();
+    });
+
+    placePlayer();
   </script>
 </body>
 </html>
