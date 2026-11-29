@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <!-- 모바일에서도 기기의 화면 너비를 기준으로 배치한다. -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>규칙 기반 던전</title>
+  <title>슬라임 서식지</title>
   <style>
     /* 화면에 여유가 있으면 방을 가로·세로 중앙에 배치한다. */
     body {
@@ -21,9 +21,8 @@
     /* 단순한 색과 도형으로 이끼 유적을 타일마다 그린다. */
     #dungeon {
       display: grid;
-      /* 화면이 좁으면 너비를 줄이고 배경 이미지의 3:2 비율을 유지한다. */
+      /* 화면이 좁으면 던전의 너비도 줄인다. */
       width: min(100%, 600px);
-      aspect-ratio: 3 / 2;
       overflow: hidden;
       border-radius: 8px;
       background: #202a23;
@@ -52,37 +51,22 @@
       content: "";
     }
 
-    .pond::before {
+    /* 바닥 가장자리에 슬라임이 지나간 작은 젤리 자국을 그린다. */
+    .slime-trace::after {
       position: absolute;
-      inset: 13% 4%;
-      border-radius: 45% 32% 44% 35%;
-      background: #428c96;
-      box-shadow: 0 0 0 2px #737d61, inset 0 -4px #326c76;
-      content: "";
-    }
-
-    .pond::after {
-      position: absolute;
-      inset: 36% 27% auto auto;
-      width: 28%;
-      height: 5%;
-      background: #88c1bd;
-      box-shadow: -3px 5px #88c1bd;
-      content: "";
-    }
-
-    .crystal::after {
-      position: absolute;
-      inset: 16% 24% 16%;
-      background: linear-gradient(100deg, #3189a4 35%, #8ed9de 36% 60%, #54b4c9 61%);
-      clip-path: polygon(51% 0, 73% 36%, 71% 58%, 91% 42%, 100% 72%, 74% 100%, 26% 100%, 0 73%, 10% 47%, 29% 62%, 29% 36%);
+      inset: 24% 26% 24% 26%;
+      background:
+        linear-gradient(#74bca8, #74bca8) left 25% / 43% 30% no-repeat,
+        linear-gradient(#74bca8, #74bca8) right bottom / 24% 23% no-repeat;
+      opacity: .55;
+      pointer-events: none;
       content: "";
     }
   </style>
 </head>
 <body>
   <!-- 타일이 들어갈 방을 만들고 스크린 리더에 배경의 모습을 설명한다. -->
-  <div id="dungeon" role="img" aria-label="이끼 낀 돌벽으로 둘러싸인 잔디 던전. 모서리에 푸른 수정과 작은 연못이 있다."></div>
+  <div id="dungeon" role="img" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 잔디 바닥 가장자리에 작은 젤리 자국이 있다."></div>
 
   <script>
     function createDungeon(width, height) {
@@ -110,19 +94,19 @@
       return dungeon;
     }
 
-    // 가로 15칸, 세로 10칸짜리 던전을 생성한다.
-    const dungeon = createDungeon(15, 10);
+    // 가로 15칸, 세로 11칸짜리 던전을 생성한다.
+    const dungeon = createDungeon(15, 11);
 
     const room = document.getElementById("dungeon");
 
-    // 방의 너비를 15개 열에, 높이를 10개 행에 균등하게 나눈다.
+    // 화면 크기가 달라져도 타일이 정사각형이 되도록 격자 비율을 맞춘다.
+    room.style.aspectRatio = `${dungeon[0].length} / ${dungeon.length}`;
     room.style.gridTemplateColumns = `repeat(${dungeon[0].length}, minmax(0, 1fr))`;
     room.style.gridTemplateRows = `repeat(${dungeon.length}, minmax(0, 1fr))`;
 
-    const ponds = new Set(["2,7", "12,2"]);
-    const crystals = new Set(["1,1", "13,1", "1,8", "13,8"]);
+    const slimeTraces = new Set(["2,1", "13,2", "1,8", "12,9"]);
 
-    // 벽은 이끼로 꾸미고, 연못과 수정은 바닥 가장자리에 둔다.
+    // 벽은 이끼로 꾸미고, 안쪽에는 바닥 타일만 배치한다.
     dungeon.forEach((row, y) => {
       row.forEach((cell, x) => {
         const position = `${x},${y}`;
@@ -131,10 +115,8 @@
         if (cell === "#") {
           tile.classList.add("wall");
           if ((x + y * 2) % 4 === 0) tile.classList.add("moss");
-        } else if (ponds.has(position)) {
-          tile.classList.add("pond");
-        } else if (crystals.has(position)) {
-          tile.classList.add("crystal");
+        } else if (slimeTraces.has(position)) {
+          tile.classList.add("slime-trace");
         }
         room.append(tile);
       });
