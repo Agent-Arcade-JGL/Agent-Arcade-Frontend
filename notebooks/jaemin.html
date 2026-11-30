@@ -58,6 +58,32 @@
       transform: translate(-50%, -100%);
     }
 
+    /* 캐릭터 머리 위에 체력을 다섯 칸으로 표시한다. */
+    .health-bar {
+      position: absolute;
+      z-index: 3;
+      display: flex;
+      width: 8%;
+      height: 5px;
+      gap: 2px;
+      padding: 2px;
+      background: #171c24;
+      transform: translate(-50%, -100%);
+      pointer-events: none;
+    }
+    .health-bar span { flex: 1; background: #596064; }
+    .health-bar .filled { background: #8ce47c; }
+    .health-bar.enemy .filled { background: #ff987a; }
+    .defeat {
+      position: absolute;
+      z-index: 4;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #101721b8;
+      color: white;
+    }
+
     /* 원거리 슬라임은 푸른 기가 돌고 점액 탄은 물방울 모양이다. */
     .slime-ranged { filter: hue-rotate(55deg); }
     .slime-shot,
@@ -128,7 +154,7 @@
 </head>
 <body>
   <!-- 타일이 들어갈 방을 만들고 스크린 리더에 배경의 모습을 설명한다. -->
-  <div id="dungeon" role="img" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 붉은 깃털 기사 맞은편에 근접 슬라임과 원거리 슬라임이 있다."></div>
+  <div id="dungeon" role="region" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 붉은 깃털 기사 맞은편에 근접 슬라임과 원거리 슬라임이 있다."></div>
 
   <script>
     function createDungeon(width, height) {
@@ -204,6 +230,35 @@
       element.style.top = `${y / rows * 100}%`;
     }
 
+    const maxHealth = 5;
+    function createHealth(label, enemy = false) {
+      const bar = document.createElement("div");
+      bar.className = enemy ? "health-bar enemy" : "health-bar";
+      bar.setAttribute("role", "meter");
+      bar.setAttribute("aria-label", label);
+      bar.setAttribute("aria-valuemin", "0");
+      bar.setAttribute("aria-valuemax", String(maxHealth));
+      bar.setAttribute("aria-valuenow", String(maxHealth));
+      const cells = Array.from({ length: maxHealth }, () => {
+        const cell = document.createElement("span");
+        cell.className = "filled";
+        bar.append(cell);
+        return cell;
+      });
+      room.append(bar);
+      return { value: maxHealth, bar, cells };
+    }
+
+    // 한 번의 피격에 한 칸만 줄이고, 살아 있는지 반환한다.
+    function loseHealth(health) {
+      if (health.value === 0) return false;
+      health.value--;
+      health.cells[health.value].className = "";
+      health.bar.setAttribute("aria-valuenow", String(health.value));
+      return health.value > 0;
+    }
+
+    const playerHealth = createHealth("플레이어 체력");
     // 오른쪽 아래에 근접, 오른쪽 위에 원거리 슬라임을 한 마리씩 배치한다.
     const slimeHeight = playerHeight * 0.7;
     function spawnSlime(x, y, kind) {
@@ -215,7 +270,9 @@
       element.style.height = `${slimeHeight / rows * 100}%`;
       placeOnFloor(element, x, y);
       room.append(element);
-      return { x, y, element, readyAt: 0 };
+      const health = createHealth(kind === "melee" ? "근접 슬라임 체력" : "원거리 슬라임 체력", true);
+      placeOnFloor(health.bar, x, y - slimeHeight - 0.12);
+      return { x, y, element, health, readyAt: 0 };
     }
     const melee = spawnSlime(slimeX, slimeY, "melee");
     const ranged = spawnSlime(slimeX, playerPosition.y, "ranged");
@@ -290,6 +347,7 @@
     });
 
     function placePlayer() {
+      placeOnFloor(playerHealth.bar, playerPosition.x, playerPosition.y - playerHeight - 0.12);
       player.style.left = `${playerPosition.x / columns * 100}%`;
       player.style.top = `${playerPosition.y / rows * 100}%`;
       walkCanvas.style.left = player.style.left;
@@ -336,6 +394,7 @@
     let wave;
 
     room.addEventListener("pointerdown", (event) => {
+      if (!playerHealth.value) return;
       if (event.pointerType !== "mouse" || event.button !== 0 || attack) return;
       const rect = room.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
@@ -379,13 +438,20 @@
       }
       // 프레임 사이의 이동 구간을 검사하고, 검기 하나당 각 슬라임을 한 번만 맞힌다.
       for (const slime of [melee, ranged]) {
-        if (wave.hit.has(slime)) continue;
+        if (!slime.health.value || wave.hit.has(slime)) continue;
         const offsetX = slime.x - wave.x;
         const offsetY = slime.y - wave.y;
         const along = Math.max(0, Math.min(step, offsetX * wave.dx + offsetY * wave.dy));
         if (Math.hypot(offsetX - along * wave.dx, offsetY - along * wave.dy) > 0.48) continue;
         wave.hit.add(slime);
         showHit(slime.x, slime.y - slimeHeight * 0.45);
+        if (!loseHealth(slime.health)) {
+          // 체력이 0이면 슬라임과 체력 표시를 치우고 진행 중인 공격을 종료한다.
+          slime.element.remove();
+          slime.health.bar.remove();
+          if (slime === melee) meleeAttack = null;
+          continue;
+        }
         const knockback = { x: wave.dx, y: wave.dy };
         if (slime === melee && meleeAttack) {
           // 점프는 예정된 착지점까지 이어가고, 밀림은 착지 공격 뒤에 적용한다.
@@ -441,6 +507,17 @@
     function moveSlime(slime, aim, step) {
       moveOnFloor(slime, aim, step);
       placeOnFloor(slime.element, slime.x, slime.y);
+      placeOnFloor(slime.health.bar, slime.x, slime.y - slimeHeight - 0.12);
+    }
+
+    function damagePlayer(color) {
+      if (!playerHealth.value) return;
+      showHit(playerPosition.x, playerPosition.y - playerHeight * 0.45, color);
+      if (loseHealth(playerHealth)) return;
+      const defeat = document.createElement("div");
+      defeat.className = "defeat";
+      defeat.textContent = "쓰러졌습니다 · 새로고침으로 다시 시작";
+      room.append(defeat);
     }
 
     // 피격 위치에 짧은 섬광을 표시한다. 점액 피격은 파란색으로 구분한다.
@@ -504,10 +581,11 @@
         // 박치기는 한 번의 돌진에 타격 효과를 한 번만 낸다.
         if (!meleeAttack.hitPlayer && aimAtPlayer(melee.x, melee.y).distance <= 0.48) {
           meleeAttack.hitPlayer = true;
-          showHit(playerPosition.x, playerPosition.y - playerHeight * 0.45);
+          damagePlayer();
         }
       }
       const lift = jumping ? 4 * next * (1 - next) * 0.8 : 0;
+      placeOnFloor(melee.health.bar, melee.x, melee.y - slimeHeight - 0.12 - lift);
       melee.element.style.translate = `0 ${-lift / slimeHeight * 100}%`;
       melee.element.style.scale = jumping ? "0.92 1.06" : "1.2 0.84";
       if (next < 1) return;
@@ -517,7 +595,7 @@
         showLandingImpact(melee.x, melee.y);
         const impact = aimAtPlayer(melee.x, melee.y);
         if (impact.distance <= 0.65) {
-          showHit(playerPosition.x, playerPosition.y - playerHeight * 0.45);
+          damagePlayer();
           // 착지점과 정확히 겹치면 슬라임이 뛰어온 방향으로 밀어낸다.
           const direction = impact.distance > 0.001 ? impact : aim.distance ? aim : { x: 0, y: 1 };
           moveOnFloor(playerPosition, direction, 0.45);
@@ -556,7 +634,7 @@
         if (hitPlayer && onFloor && now < shot.expiresAt) {
           // 점액에 맞으면 1.2초간 속도가 25% 감소한다. 연속 피격은 시간만 갱신한다.
           slowedUntil = now + 1200;
-          showHit(playerPosition.x, playerPosition.y - playerHeight * 0.45, "#a9eaff");
+          damagePlayer("#a9eaff");
         }
         // 점액은 플레이어나 벽에 닿거나 수명이 끝나면 제거한다.
         if (hitPlayer || !onFloor || now >= shot.expiresAt) {
@@ -616,11 +694,11 @@
         drawMotion(view.sheet, 1, view);
       }
       updateWave(seconds, now);
-      updateMelee(seconds, now);
-      updateRanged(seconds, now);
-      updateSlimeShots(seconds, now);
+      if (melee.health.value) updateMelee(seconds, now);
+      if (playerHealth.value && ranged.health.value) updateRanged(seconds, now);
+      if (playerHealth.value) updateSlimeShots(seconds, now);
       if (moved) placePlayer();
-      requestAnimationFrame(update);
+      if (playerHealth.value) requestAnimationFrame(update);
     }
 
     showFacing("down");
