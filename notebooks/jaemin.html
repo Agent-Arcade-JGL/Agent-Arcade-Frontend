@@ -178,6 +178,9 @@
     const walkContext = walkCanvas.getContext("2d");
     const walkSheet = new Image();
     walkSheet.src = "./smiling-knight-walk.png";
+    // 대각선 시트는 위에서부터 좌하단, 좌상단이며 각 행에 걷기 프레임이 4개씩 있다.
+    const diagonalWalkSheet = new Image();
+    diagonalWalkSheet.src = "./smiling-knight-walk-diagonal.png";
     const attackSheet = new Image();
     attackSheet.src = "./smiling-knight-attack.png";
 
@@ -187,6 +190,13 @@
       left: { src: "./smiling-knight-side.png", offset: "-56%", scale: 1, row: 2 },
       right: { src: "./smiling-knight-side.png", offset: "-44%", scale: -1, row: 2 },
     };
+    // 시트가 로드되기 전에는 상하 정지 이미지를 표시하고, 오른쪽 자세는 왼쪽 프레임을 반전한다.
+    Object.assign(views, {
+      "down-left": { ...views.down, sheet: diagonalWalkSheet, row: 0 },
+      "down-right": { ...views.down, sheet: diagonalWalkSheet, row: 0, scale: -1 },
+      "up-left": { ...views.up, sheet: diagonalWalkSheet, row: 1 },
+      "up-right": { ...views.up, sheet: diagonalWalkSheet, row: 1, scale: -1 },
+    });
     let facing;
 
     // 좌우 옆모습은 같은 이미지를 좌우 반전하여 그린다.
@@ -346,11 +356,8 @@
 
         const horizontal = dx > 0 ? "right" : "left";
         const vertical = dy > 0 ? "down" : "up";
-        // 대각선에서는 마지막으로 누른 방향을 보여 준다.
-        const direction = directions.findLast((value) =>
-          (dx && value === horizontal) || (dy && value === vertical)
-        );
-        showFacing(direction);
+        // 가로·세로 입력이 동시에 있으면 두 방향을 합쳐 대각선 자세를 고른다.
+        showFacing(dx && dy ? `${vertical}-${horizontal}` : dx ? horizontal : vertical);
       }
 
       const moved = Math.hypot(playerPosition.x - oldX, playerPosition.y - oldY);
@@ -365,11 +372,14 @@
           launchWave();
         }
       } else if (moved) {
-        drawMotion(walkSheet, Math.floor(walkDistance / tilesPerFrame), views[facing]);
+        const view = views[facing];
+        drawMotion(view.sheet ?? walkSheet, Math.floor(walkDistance / tilesPerFrame), view);
         walkDistance = (walkDistance + moved) % (tilesPerFrame * frameCount);
       } else {
         walkDistance = 0;
-        drawMotion(null);
+        // 대각선에서는 양발이 모인 프레임을 정지 자세로 사용한다.
+        const view = views[facing];
+        drawMotion(view.sheet, 1, view);
       }
       updateWave(seconds);
       if (moved) placePlayer();
