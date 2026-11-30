@@ -793,11 +793,34 @@
       melee.readyAt = now + 900;
     }
 
+    function chooseRetreatDirection(slime, aim) {
+      const awayAngle = Math.atan2(-aim.y, -aim.x);
+      let bestDirection = { x: 0, y: 0 };
+      let bestScore = -Infinity;
+      // 뒤쪽을 포함한 8방향에서 1.25타일 앞을 보고, 벽과 여유가 있는 경로를 고른다.
+      for (let index = 0; index < 8; index++) {
+        const angle = awayAngle + index * Math.PI / 4;
+        const direction = { x: Math.cos(angle), y: Math.sin(angle) };
+        const x = slime.x + direction.x * 1.25;
+        const y = slime.y + direction.y * 1.25;
+        if (!canStand(x, y)) continue;
+        const wallClearance = Math.min(x - 1, columns - 1 - x, y - 1, rows - 1 - y);
+        const playerDistance = Math.hypot(playerPosition.x - x, playerPosition.y - y);
+        // 벽 근처에서는 공간을 확보하고, 안쪽에서는 플레이어와의 거리를 우선한다.
+        const score = playerDistance + 1.4 * Math.min(2, wallClearance);
+        if (score > bestScore) {
+          bestScore = score;
+          bestDirection = direction;
+        }
+      }
+      return bestDirection;
+    }
+
     function updateRanged(seconds, now) {
       const aim = aimAtPlayer(ranged.x, ranged.y);
-      // 너무 가까우면 물러나고, 사거리 안에서는 조준 방향으로 점액을 발사한다.
-      const direction = aim.distance < 2.5 ? -1 : aim.distance > 4 ? 1 : 0;
-      moveSlime(ranged, aim, direction * 1.7 * seconds);
+      // 가까이 접근한 플레이어는 넓은 쪽으로 피하고, 멀어지면 다시 따라간다.
+      if (aim.distance < 2.5) moveSlime(ranged, chooseRetreatDirection(ranged, aim), 1.7 * seconds);
+      else if (aim.distance > 4) moveSlime(ranged, aim, 1.7 * seconds);
       if (!aim.distance || aim.distance > 5 || now < ranged.readyAt) return;
       ranged.readyAt = now + 1500;
       const element = document.createElement("div");
