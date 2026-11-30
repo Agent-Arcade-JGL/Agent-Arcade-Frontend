@@ -58,6 +58,28 @@
       transform: translate(-50%, -100%);
     }
 
+    /* 원거리 슬라임은 푸른 기가 돌고 점액 탄은 물방울 모양이다. */
+    .slime-ranged { filter: hue-rotate(55deg); }
+    .slime-shot,
+    .slime-impact {
+      position: absolute;
+      z-index: 2;
+      pointer-events: none;
+    }
+    .slime-shot {
+      aspect-ratio: 1;
+      border: 1px solid #17496c;
+      border-radius: 35% 62% 62% 62%;
+      background: radial-gradient(circle at 36% 32%, #c6faff 12%, #66d4f6 28%, #3191cf 68%);
+      transform: translate(-50%, -110%) rotate(var(--shot-angle));
+    }
+    .slime-impact {
+      aspect-ratio: 2;
+      border: 2px solid #dcf1a8;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+    }
+
     .sword-wave {
       position: absolute;
       z-index: 2;
@@ -98,7 +120,7 @@
 </head>
 <body>
   <!-- 타일이 들어갈 방을 만들고 스크린 리더에 배경의 모습을 설명한다. -->
-  <div id="dungeon" role="img" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 잔디 바닥 가장자리에 작은 젤리 자국이 있다. 붉은 깃털 기사 맞은편에는 비취색 슬라임이 있다."></div>
+  <div id="dungeon" role="img" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 붉은 깃털 기사 맞은편에 근접 슬라임과 원거리 슬라임이 있다."></div>
 
   <script>
     function createDungeon(width, height) {
@@ -169,16 +191,29 @@
     const playerTileY = Math.floor(playerPosition.y);
     const slimeX = columns - 1 - playerTileX + (playerPosition.x - playerTileX);
     const slimeY = rows - 1 - playerTileY + (playerPosition.y - playerTileY);
-    const slime = document.createElement("img");
-    slime.className = "slime";
-    slime.src = "./moss-slime.png";
-    slime.alt = "";
-    slime.style.left = `${slimeX / columns * 100}%`;
-    slime.style.top = `${slimeY / rows * 100}%`;
-    // 몸통 밑면을 배치 기준점에 맞추고 높이는 플레이어의 70%로 설정한다.
-    slime.style.setProperty("--foot-offset", "-50%");
-    slime.style.height = `${playerHeight * 0.7 / rows * 100}%`;
-    room.append(slime);
+    function placeOnFloor(element, x, y) {
+      element.style.left = `${x / columns * 100}%`;
+      element.style.top = `${y / rows * 100}%`;
+    }
+
+    // 오른쪽 아래에 근접, 오른쪽 위에 원거리 슬라임을 한 마리씩 배치한다.
+    const slimeHeight = playerHeight * 0.7;
+    function spawnSlime(x, y, kind) {
+      const element = document.createElement("img");
+      element.className = `slime slime-${kind}`;
+      element.src = "./moss-slime.png";
+      element.alt = "";
+      element.style.setProperty("--foot-offset", "-50%");
+      element.style.height = `${slimeHeight / rows * 100}%`;
+      placeOnFloor(element, x, y);
+      room.append(element);
+      return { x, y, element, readyAt: 0 };
+    }
+    const melee = spawnSlime(slimeX, slimeY, "melee");
+    const ranged = spawnSlime(slimeX, playerPosition.y, "ranged");
+    let meleeAttack = null;
+    let nextMeleeAttack = "charge";
+    const slimeShots = [];
 
     const frameSize = 128;
     const frameCount = 4;
@@ -352,6 +387,112 @@
         dungeon[bottom]?.[left] === "." && dungeon[bottom]?.[right] === ".";
     }
 
+    function aimAtPlayer(x, y) {
+      const dx = playerPosition.x - x;
+      const dy = playerPosition.y - y;
+      const distance = Math.hypot(dx, dy);
+      return { x: dx / (distance || 1), y: dy / (distance || 1), distance };
+    }
+
+    // 기존 바닥 판정으로 슬라임이 벽을 넘어가지 않게 한다.
+    function moveSlime(slime, aim, step) {
+      const x = slime.x + aim.x * step;
+      const y = slime.y + aim.y * step;
+      if (canStand(x, slime.y)) slime.x = x;
+      if (canStand(slime.x, y)) slime.y = y;
+      placeOnFloor(slime.element, slime.x, slime.y);
+    }
+
+    // 점프가 끝나는 순간 착지점에서 얇은 파문이 퍼지고 사라진다.
+    function showLandingImpact(x, y) {
+      const ring = document.createElement("div");
+      ring.className = "slime-impact";
+      ring.style.width = `${0.7 / columns * 100}%`;
+      placeOnFloor(ring, x, y);
+      room.append(ring);
+      ring.animate([
+        { scale: 0.5, opacity: 0.75 },
+        { scale: 1.6, opacity: 0 },
+      ], { duration: 240, easing: "ease-out" }).onfinish = () => ring.remove();
+    }
+
+    function updateMelee(seconds, now) {
+      if (!meleeAttack) {
+        if (now < melee.readyAt) return;
+        const aim = aimAtPlayer(melee.x, melee.y);
+        // 사정거리 밖에서는 제자리에 머물고, 박치기 거리를 벗어나면 점프를 선택한다.
+        if (aim.distance > 4) return;
+        const kind = aim.distance <= 1.3 ? nextMeleeAttack : "jump";
+        // 준비를 시작한 순간의 출발점과 착지점을 저장한다.
+        meleeAttack = {
+          kind, aim, startsAt: now + 280, progress: 0,
+          startX: melee.x, startY: melee.y,
+          targetX: playerPosition.x, targetY: playerPosition.y,
+        };
+        nextMeleeAttack = kind === "charge" ? "jump" : "charge";
+      }
+      if (now < meleeAttack.startsAt) {
+        melee.element.style.scale = "1.12 0.76";
+        return;
+      }
+
+      const { kind, aim, progress, startX, startY, targetX, targetY } = meleeAttack;
+      const jumping = kind === "jump";
+      const next = Math.min(1, progress + seconds / (jumping ? 0.44 : 0.22));
+      meleeAttack.progress = next;
+      if (jumping) {
+        // 점프 중에는 현재 플레이어 위치를 읽지 않고 저장한 착지점으로 이동한다.
+        melee.x = startX + (targetX - startX) * next;
+        melee.y = startY + (targetY - startY) * next;
+        placeOnFloor(melee.element, melee.x, melee.y);
+      } else {
+        moveSlime(melee, aim, (next - progress) * 1.55);
+      }
+      const lift = jumping ? 4 * next * (1 - next) * 0.8 : 0;
+      melee.element.style.translate = `0 ${-lift / slimeHeight * 100}%`;
+      melee.element.style.scale = jumping ? "0.92 1.06" : "1.2 0.84";
+      if (next < 1) return;
+      melee.element.style.translate = "";
+      melee.element.style.scale = "";
+      if (jumping) showLandingImpact(melee.x, melee.y);
+      meleeAttack = null;
+      melee.readyAt = now + 900;
+    }
+
+    function updateRanged(seconds, now) {
+      const aim = aimAtPlayer(ranged.x, ranged.y);
+      if (aim.distance > 8) return;
+      // 너무 가까우면 물러나고, 사거리 안에서는 조준 방향으로 점액을 발사한다.
+      const direction = aim.distance < 2.5 ? -1 : aim.distance > 4 ? 1 : 0;
+      moveSlime(ranged, aim, direction * 1.7 * seconds);
+      if (!aim.distance || aim.distance > 5 || now < ranged.readyAt) return;
+      ranged.readyAt = now + 1500;
+      const element = document.createElement("div");
+      element.className = "slime-shot";
+      element.style.width = `${0.25 / columns * 100}%`;
+      element.style.setProperty("--shot-angle", `${Math.atan2(aim.y, aim.x) + Math.PI / 4}rad`);
+      placeOnFloor(element, ranged.x, ranged.y);
+      room.append(element);
+      slimeShots.push({ x: ranged.x, y: ranged.y, aim, element, expiresAt: now + 1400 });
+    }
+
+    function updateSlimeShots(seconds, now) {
+      for (let index = slimeShots.length - 1; index >= 0; index--) {
+        const shot = slimeShots[index];
+        shot.x += shot.aim.x * 5.5 * seconds;
+        shot.y += shot.aim.y * 5.5 * seconds;
+        const hitPlayer = aimAtPlayer(shot.x, shot.y).distance < 0.4;
+        const onFloor = dungeon[Math.floor(shot.y)]?.[Math.floor(shot.x)] === ".";
+        // 점액은 플레이어나 벽에 닿거나 수명이 끝나면 제거한다.
+        if (hitPlayer || !onFloor || now >= shot.expiresAt) {
+          shot.element.remove();
+          slimeShots.splice(index, 1);
+        } else {
+          placeOnFloor(shot.element, shot.x, shot.y);
+        }
+      }
+    }
+
     const speed = 4.5; // 초당 이동 거리, 타일 단위
     let previousTime;
     function update(now) {
@@ -399,6 +540,9 @@
         drawMotion(view.sheet, 1, view);
       }
       updateWave(seconds);
+      updateMelee(seconds, now);
+      updateRanged(seconds, now);
+      updateSlimeShots(seconds, now);
       if (moved) placePlayer();
       requestAnimationFrame(update);
     }
