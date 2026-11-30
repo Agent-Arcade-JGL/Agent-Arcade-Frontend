@@ -61,7 +61,8 @@
     /* 원거리 슬라임은 푸른 기가 돌고 점액 탄은 물방울 모양이다. */
     .slime-ranged { filter: hue-rotate(55deg); }
     .slime-shot,
-    .slime-impact {
+    .slime-impact,
+    .hit-spark {
       position: absolute;
       z-index: 2;
       pointer-events: none;
@@ -77,6 +78,13 @@
       aspect-ratio: 2;
       border: 2px solid #dcf1a8;
       border-radius: 50%;
+      transform: translate(-50%, -50%);
+    }
+    .hit-spark {
+      aspect-ratio: 1;
+      background: var(--hit-color, #fff2ae);
+      clip-path: polygon(50% 0, 59% 37%, 93% 17%, 70% 46%, 100% 56%,
+        66% 63%, 82% 100%, 53% 74%, 24% 96%, 36% 65%, 0 53%, 34% 44%, 12% 13%, 43% 36%);
       transform: translate(-50%, -50%);
     }
 
@@ -214,6 +222,7 @@
     let meleeAttack = null;
     let nextMeleeAttack = "charge";
     const slimeShots = [];
+    let slowedUntil = 0;
 
     const frameSize = 128;
     const frameCount = 4;
@@ -355,17 +364,44 @@
       element.style.setProperty("--wave-angle", `${attack.angle}rad`);
       room.append(element);
       wave = { element, dx: attack.dx, dy: attack.dy,
-        x: playerPosition.x, y: playerPosition.y, traveled: 0 };
+        x: playerPosition.x, y: playerPosition.y, traveled: 0, hit: new Set() };
     }
 
-    function updateWave(seconds) {
+    function updateWave(seconds, now) {
       if (!wave) return;
       const step = Math.min(8.5 * seconds, waveRange - wave.traveled);
       const x = wave.x + wave.dx * step;
       const y = wave.y + wave.dy * step;
+      if (dungeon[Math.floor(y + wave.dy * 0.2)]?.[Math.floor(x + wave.dx * 0.2)] !== ".") {
+        wave.element.remove();
+        wave = null;
+        return;
+      }
+      // 프레임 사이의 이동 구간을 검사하고, 검기 하나당 각 슬라임을 한 번만 맞힌다.
+      for (const slime of [melee, ranged]) {
+        if (wave.hit.has(slime)) continue;
+        const offsetX = slime.x - wave.x;
+        const offsetY = slime.y - wave.y;
+        const along = Math.max(0, Math.min(step, offsetX * wave.dx + offsetY * wave.dy));
+        if (Math.hypot(offsetX - along * wave.dx, offsetY - along * wave.dy) > 0.48) continue;
+        wave.hit.add(slime);
+        showHit(slime.x, slime.y - slimeHeight * 0.45);
+        const knockback = { x: wave.dx, y: wave.dy };
+        if (slime === melee && meleeAttack) {
+          // 점프는 예정된 착지점까지 이어가고, 밀림은 착지 공격 뒤에 적용한다.
+          if (meleeAttack.kind === "jump") {
+            meleeAttack.knockback = knockback;
+            continue;
+          }
+          meleeAttack = null;
+          melee.readyAt = now + 500;
+          melee.element.style.translate = "";
+          melee.element.style.scale = "";
+        }
+        moveSlime(slime, knockback, 0.4);
+      }
       wave.traveled += step;
-      if (wave.traveled >= waveRange ||
-          dungeon[Math.floor(y + wave.dy * 0.2)]?.[Math.floor(x + wave.dx * 0.2)] !== ".") {
+      if (wave.traveled >= waveRange) {
         wave.element.remove();
         wave = null;
         return;
@@ -394,13 +430,31 @@
       return { x: dx / (distance || 1), y: dy / (distance || 1), distance };
     }
 
-    // 기존 바닥 판정으로 슬라임이 벽을 넘어가지 않게 한다.
+    // 이동과 밀림에 같은 벽 판정을 적용한다.
+    function moveOnFloor(position, aim, step) {
+      const x = position.x + aim.x * step;
+      const y = position.y + aim.y * step;
+      if (canStand(x, position.y)) position.x = x;
+      if (canStand(position.x, y)) position.y = y;
+    }
+
     function moveSlime(slime, aim, step) {
-      const x = slime.x + aim.x * step;
-      const y = slime.y + aim.y * step;
-      if (canStand(x, slime.y)) slime.x = x;
-      if (canStand(slime.x, y)) slime.y = y;
+      moveOnFloor(slime, aim, step);
       placeOnFloor(slime.element, slime.x, slime.y);
+    }
+
+    // 피격 위치에 짧은 섬광을 표시한다. 점액 피격은 파란색으로 구분한다.
+    function showHit(x, y, color = "#fff2ae") {
+      const spark = document.createElement("div");
+      spark.className = "hit-spark";
+      spark.style.width = `${0.65 / columns * 100}%`;
+      spark.style.setProperty("--hit-color", color);
+      placeOnFloor(spark, x, y);
+      room.append(spark);
+      spark.animate([
+        { scale: 0.65, opacity: 1 },
+        { scale: 1.25, opacity: 0 },
+      ], { duration: 170, easing: "ease-out" }).onfinish = () => spark.remove();
     }
 
     // 점프가 끝나는 순간 착지점에서 얇은 파문이 퍼지고 사라진다.
@@ -425,7 +479,7 @@
         const kind = aim.distance <= 1.3 ? nextMeleeAttack : "jump";
         // 준비를 시작한 순간의 출발점과 착지점을 저장한다.
         meleeAttack = {
-          kind, aim, startsAt: now + 280, progress: 0,
+          kind, aim, startsAt: now + 280, progress: 0, hitPlayer: false,
           startX: melee.x, startY: melee.y,
           targetX: playerPosition.x, targetY: playerPosition.y,
         };
@@ -447,6 +501,11 @@
         placeOnFloor(melee.element, melee.x, melee.y);
       } else {
         moveSlime(melee, aim, (next - progress) * 1.55);
+        // 박치기는 한 번의 돌진에 타격 효과를 한 번만 낸다.
+        if (!meleeAttack.hitPlayer && aimAtPlayer(melee.x, melee.y).distance <= 0.48) {
+          meleeAttack.hitPlayer = true;
+          showHit(playerPosition.x, playerPosition.y - playerHeight * 0.45);
+        }
       }
       const lift = jumping ? 4 * next * (1 - next) * 0.8 : 0;
       melee.element.style.translate = `0 ${-lift / slimeHeight * 100}%`;
@@ -454,7 +513,18 @@
       if (next < 1) return;
       melee.element.style.translate = "";
       melee.element.style.scale = "";
-      if (jumping) showLandingImpact(melee.x, melee.y);
+      if (jumping) {
+        showLandingImpact(melee.x, melee.y);
+        const impact = aimAtPlayer(melee.x, melee.y);
+        if (impact.distance <= 0.65) {
+          showHit(playerPosition.x, playerPosition.y - playerHeight * 0.45);
+          // 착지점과 정확히 겹치면 슬라임이 뛰어온 방향으로 밀어낸다.
+          const direction = impact.distance > 0.001 ? impact : aim.distance ? aim : { x: 0, y: 1 };
+          moveOnFloor(playerPosition, direction, 0.45);
+          placePlayer();
+        }
+        if (meleeAttack.knockback) moveSlime(melee, meleeAttack.knockback, 0.4);
+      }
       meleeAttack = null;
       melee.readyAt = now + 900;
     }
@@ -483,6 +553,11 @@
         shot.y += shot.aim.y * 5.5 * seconds;
         const hitPlayer = aimAtPlayer(shot.x, shot.y).distance < 0.4;
         const onFloor = dungeon[Math.floor(shot.y)]?.[Math.floor(shot.x)] === ".";
+        if (hitPlayer && onFloor && now < shot.expiresAt) {
+          // 점액에 맞으면 1.2초간 속도가 25% 감소한다. 연속 피격은 시간만 갱신한다.
+          slowedUntil = now + 1200;
+          showHit(playerPosition.x, playerPosition.y - playerHeight * 0.45, "#a9eaff");
+        }
         // 점액은 플레이어나 벽에 닿거나 수명이 끝나면 제거한다.
         if (hitPlayer || !onFloor || now >= shot.expiresAt) {
           shot.element.remove();
@@ -506,7 +581,8 @@
       const oldY = playerPosition.y;
       if (dx || dy) {
         // 대각선 속도를 맞추고, 한 축이 벽에 막혀도 다른 축으로는 이동한다.
-        const distance = speed * seconds / Math.hypot(dx, dy);
+        const movementSpeed = now < slowedUntil ? speed * 0.75 : speed;
+        const distance = movementSpeed * seconds / Math.hypot(dx, dy);
         const x = oldX + dx * distance;
         const y = oldY + dy * distance;
         if (canStand(x, oldY)) playerPosition.x = x;
@@ -539,7 +615,7 @@
         const view = views[facing];
         drawMotion(view.sheet, 1, view);
       }
-      updateWave(seconds);
+      updateWave(seconds, now);
       updateMelee(seconds, now);
       updateRanged(seconds, now);
       updateSlimeShots(seconds, now);
