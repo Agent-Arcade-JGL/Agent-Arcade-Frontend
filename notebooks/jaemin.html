@@ -144,15 +144,11 @@
       z-index: 2;
       box-sizing: border-box;
       border-radius: 50%;
-      border-right: 3px solid #eaffff;
-      box-shadow: inset -2px 0 #84dedc;
-      filter: drop-shadow(1px 0 2px #80e6de);
+      border-right: 3px solid var(--wave-core);
+      box-shadow: inset -2px 0 var(--wave-edge);
+      filter: drop-shadow(1px 0 2px var(--wave-edge));
       transform: translate(-50%, -50%) rotate(var(--wave-angle));
       pointer-events: none;
-    }
-    .sword-wave.upgraded {
-      border-right-color: #ffed9c;
-      filter: drop-shadow(0 0 4px #ffc760);
     }
 
     /* 오른쪽 중앙 벽 타일을 철창 입구로 표시한다. */
@@ -215,9 +211,10 @@
       <span>최소 공격 간격 <strong id="attack-interval"></strong></span>
       <span>플레이 시간 <strong id="play-time">00:00</strong></span>
       <span>경험치 <strong id="experience">0</strong></span>
+      <span>공격 단계 <strong id="attack-tier">1</strong> · 데미지 <strong id="attack-damage">1</strong></span>
     </div>
     <div id="dungeon" role="region" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 붉은 깃털 기사 맞은편에 근접 슬라임과 원거리 슬라임이 있다."></div>
-    <p class="stage-guide">경험치를 주우면 공격이 강화됩니다. 슬라임을 모두 처치해 열쇠를 얻고 오른쪽 철창을 여세요.</p>
+    <p class="stage-guide">누적 경험치 5마다 공격이 강화됩니다. 슬라임을 모두 처치해 열쇠를 얻고 오른쪽 철창을 여세요.</p>
     <p id="stage-status" role="status"></p>
   </main>
 
@@ -322,11 +319,12 @@
       return { value: maxHealth, bar, cells };
     }
 
-    // 한 번의 피격에 한 칸만 줄이고, 살아 있는지 반환한다.
-    function loseHealth(health) {
+    // 공격 데미지만큼 칸을 비운다. 몬스터 공격은 기본값인 1을 쓴다.
+    function loseHealth(health, damage = 1) {
       if (health.value === 0) return false;
-      health.value--;
-      health.cells[health.value].className = "";
+      const nextHealth = Math.max(0, health.value - damage);
+      for (let index = nextHealth; index < health.value; index++) health.cells[index].className = "";
+      health.value = nextHealth;
       health.bar.setAttribute("aria-valuenow", String(health.value));
       return health.value > 0;
     }
@@ -463,13 +461,24 @@
     // 강화 공격은 준비 자세를 짧게 하고 베는 자세를 더 길게 보여 준다.
     const basicAttack = { swing: 95, followThrough: 175, duration: 310 };
     const upgradedAttack = { swing: 50, followThrough: 170, duration: 260 };
-    let attackTiming = basicAttack;
+    const experiencePerTier = 5;
+    // 단계별 데미지와 검기의 중심색·테두리색을 여기서 조정한다.
+    const attackTiers = [
+      { damage: 1, core: "#f2fcff", edge: "#82bee8" },
+      { damage: 2, core: "#b2ffcd", edge: "#27bd70" },
+      { damage: 3, core: "#9aeaff", edge: "#397ded" },
+      { damage: 4, core: "#ead6ff", edge: "#a365ed" },
+      { damage: 5, core: "#fff2b0", edge: "#f6a83d" },
+    ];
+    let attackTier = 1;
     const enemyCount = document.getElementById("enemy-count");
     const playTime = document.getElementById("play-time");
     const stageStatus = document.getElementById("stage-status");
     const attackInterval = document.getElementById("attack-interval");
     const experienceDisplay = document.getElementById("experience");
-    attackInterval.textContent = `${attackTiming.duration / 1000}초`;
+    const attackTierDisplay = document.getElementById("attack-tier");
+    const attackDamageDisplay = document.getElementById("attack-damage");
+    attackInterval.textContent = `${basicAttack.duration / 1000}초`;
     const rewards = [];
     let experience = 0;
     let hasKey = false;
@@ -501,10 +510,13 @@
           stageStatus.textContent = "열쇠 획득 · 오른쪽 중앙 철창으로 이동하세요";
         } else {
           experienceDisplay.textContent = ++experience;
-          if (experience === 1) {
-            attackTiming = upgradedAttack;
-            attackInterval.textContent = `${attackTiming.duration / 1000}초`;
-            if (remainingEnemies) stageStatus.textContent = "강화 공격 해금 · 빠른 베기와 황금 검기";
+          const nextTier = Math.min(attackTiers.length, Math.floor(experience / experiencePerTier) + 1);
+          if (nextTier !== attackTier) {
+            attackTier = nextTier;
+            attackTierDisplay.textContent = attackTier;
+            attackDamageDisplay.textContent = attackTiers[attackTier - 1].damage;
+            attackInterval.textContent = `${upgradedAttack.duration / 1000}초`;
+            if (remainingEnemies) stageStatus.textContent = `공격 ${attackTier}단계 해금`;
           }
         }
       }
@@ -550,7 +562,9 @@
       const now = performance.now();
       startedAt ??= now;
       attack = {
-        started: now, view: attackViews[sector], timing: attackTiming,
+        started: now, view: attackViews[sector],
+        timing: attackTier === 1 ? basicAttack : upgradedAttack,
+        tier: attackTiers[attackTier - 1],
         dx: dx / length, dy: dy / length, angle, released: false,
       };
     });
@@ -558,13 +572,16 @@
     function launchWave() {
       wave?.element.remove();
       const element = document.createElement("div");
-      element.className = attack.timing === upgradedAttack ? "sword-wave upgraded" : "sword-wave";
+      element.className = "sword-wave";
+      element.style.setProperty("--wave-core", attack.tier.core);
+      element.style.setProperty("--wave-edge", attack.tier.edge);
       element.setAttribute("aria-hidden", "true");
       element.style.width = `${0.55 / columns * 100}%`;
       element.style.height = `${0.95 / rows * 100}%`;
       element.style.setProperty("--wave-angle", `${attack.angle}rad`);
       room.append(element);
-      wave = { element, dx: attack.dx, dy: attack.dy,
+      // 검기를 발사할 때의 데미지를 유지한다.
+      wave = { element, dx: attack.dx, dy: attack.dy, damage: attack.tier.damage,
         x: playerPosition.x, y: playerPosition.y, traveled: 0, hit: new Set() };
     }
 
@@ -587,7 +604,7 @@
         if (Math.hypot(offsetX - along * wave.dx, offsetY - along * wave.dy) > 0.48) continue;
         wave.hit.add(slime);
         showHit(slime.x, slime.y - slimeHeight * 0.45);
-        if (!loseHealth(slime.health)) {
+        if (!loseHealth(slime.health, wave.damage)) {
           // 체력이 0이면 슬라임과 체력 표시를 치우고 진행 중인 공격을 종료한다.
           slime.element.remove();
           slime.health.bar.remove();
