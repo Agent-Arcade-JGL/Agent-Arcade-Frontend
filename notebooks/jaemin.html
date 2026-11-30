@@ -160,6 +160,9 @@
       background: #263747;
       box-shadow: inset 0 0 0 2px #e0be70, inset 0 0 12px #8fb8da77;
     }
+    /* 두 번째 방은 장식 없는 기본 돌바닥으로 표시한다. */
+    .plain-room .tile:not(.wall):not(.exit-gate) { background: #555862; }
+    .plain-room .tile:nth-child(3n):not(.wall):not(.exit-gate) { background: #5b5e68; }
     .reward {
       position: absolute;
       z-index: 2;
@@ -209,18 +212,18 @@
 </head>
 <body>
   <main class="dungeon-screen">
-    <h1>스테이지 1 · 슬라임 서식지</h1>
+    <h1 id="stage-title">스테이지 1 · 슬라임 서식지</h1>
     <p class="dungeon-controls"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 또는 방향키로 이동 · 던전 안에서 마우스 왼쪽 클릭으로 조준 공격</p>
     <div class="dungeon-stats">
       <span>남은 몬스터 <strong id="enemy-count"></strong></span>
       <span>최소 공격 간격 <strong id="attack-interval"></strong></span>
-      <span>플레이 시간 <strong id="play-time">00:00</strong></span>
+      <span><span id="play-time-label">플레이 시간</span> <strong id="play-time">00:00</strong></span>
       <span>경험치 <strong id="experience">0</strong></span>
       <span>골드 <strong id="gold">0</strong></span>
       <span>공격 단계 <strong id="attack-tier">1</strong> · 데미지 <strong id="attack-damage">1</strong></span>
     </div>
     <div id="dungeon" role="region" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 붉은 깃털 기사 맞은편에 근접 슬라임과 원거리 슬라임이 있다."></div>
-    <p class="stage-guide">누적 경험치 5마다 공격이 강화됩니다. 슬라임을 모두 처치해 열쇠를 얻고 오른쪽 철창을 여세요.</p>
+    <p class="stage-guide" id="stage-guide">누적 경험치 5마다 공격이 강화됩니다. 슬라임을 모두 처치해 열쇠를 얻고 오른쪽 철창을 여세요.</p>
     <p id="stage-status" role="status"></p>
   </main>
 
@@ -251,7 +254,8 @@
     }
 
     // 가로 15칸, 세로 11칸짜리 던전을 생성한다.
-    const dungeon = createDungeon(15, 11);
+    const firstRoom = createDungeon(15, 11);
+    let dungeon = firstRoom;
     const gateX = dungeon[0].length - 1;
     const gateY = Math.floor(dungeon.length / 2);
     let gateTile;
@@ -287,6 +291,10 @@
 
     const columns = dungeon[0].length;
     const rows = dungeon.length;
+    const secondRoom = createDungeon(columns, rows);
+    // 새 방의 양쪽 통로를 기존 철창과 같은 행에 배치한다.
+    secondRoom[gateY][0] = ".";
+    secondRoom[gateY][gateX] = ".";
     const playerHeight = 1.2; // 타일 단위
     // (2, 2) 타일의 가로 중앙, 위에서 70% 지점에 발을 맞춘다.
     const playerPosition = { x: 2.5, y: 2.7 };
@@ -493,6 +501,13 @@
     let enemiesAlerted = false;
     let hasKey = false;
     let gateOpen = false;
+    const stageTitle = document.getElementById("stage-title");
+    const stageGuide = document.getElementById("stage-guide");
+    const timeLabel = document.getElementById("play-time-label");
+    const firstRoomTitle = stageTitle.textContent;
+    const firstRoomGuide = stageGuide.textContent;
+    const firstRoomLabel = room.getAttribute("aria-label");
+    let firstRoomTileClasses;
     let remainingEnemies = enemies.length;
     let startedAt = null;
     let finishedAt = null;
@@ -540,7 +555,51 @@
       gateOpen = true;
       dungeon[gateY][gateX] = ".";
       gateTile.classList.add("open");
-      stageStatus.textContent = "철창 개방 · 다음 던전 준비 중";
+      stageStatus.textContent = "철창 개방 · 오른쪽 통로로 들어가세요";
+    }
+
+    function updateRoomTransition() {
+      if (Math.floor(playerPosition.y) !== gateY) return;
+      const x = Math.floor(playerPosition.x);
+      const inFirstRoom = dungeon === firstRoom;
+      if (inFirstRoom && (!gateOpen || x !== gateX)) return;
+      if (!inFirstRoom && x !== 0) {
+        if (x === gateX) stageStatus.textContent = "오른쪽 입구 · 다음 방 준비 중";
+        return;
+      }
+
+      const tiles = Array.from(room.querySelectorAll(".tile"));
+      if (inFirstRoom) firstRoomTileClasses = tiles.map(tile => tile.className);
+      dungeon = inFirstRoom ? secondRoom : firstRoom;
+      room.classList.toggle("plain-room", inFirstRoom);
+      room.setAttribute("aria-label", inFirstRoom ? "스테이지 2. 양쪽 중앙에 입구가 있는 빈 방." : firstRoomLabel);
+      tiles.forEach((tile, index) => {
+        if (!inFirstRoom) {
+          tile.className = firstRoomTileClasses[index];
+          return;
+        }
+        const column = index % columns;
+        const row = Math.floor(index / columns);
+        const isEntrance = row === gateY && (column === 0 || column === gateX);
+        tile.className = isEntrance ? "tile exit-gate open" : dungeon[row][column] === "#" ? "tile wall" : "tile";
+      });
+
+      // 획득한 능력치와 보상은 유지하고, 바닥에 남은 보상은 원래 방에서만 보인다.
+      for (const reward of rewards) reward.element.hidden = inFirstRoom;
+      wave?.element.remove();
+      wave = null;
+      attack = null;
+      walkDistance = 0;
+      playerPosition.x = inFirstRoom ? 1.5 : gateX - 0.5;
+      playerPosition.y = gateY + 0.5;
+      showFacing(inFirstRoom ? "right" : "left");
+      drawMotion(null);
+      placePlayer();
+
+      stageTitle.textContent = inFirstRoom ? "스테이지 2" : firstRoomTitle;
+      stageGuide.textContent = inFirstRoom ? "왼쪽 입구는 이전 방으로 이어집니다." : firstRoomGuide;
+      timeLabel.textContent = inFirstRoom ? "스테이지 1 기록" : "플레이 시간";
+      stageStatus.textContent = inFirstRoom ? "스테이지 2에 입장했습니다" : "슬라임 서식지로 돌아왔습니다";
     }
 
     // 첫 이동이나 공격부터 시간을 재고, 클리어 또는 패배 시각에 멈춘다.
@@ -908,7 +967,10 @@
       if (enemiesAlerted && melee.health.value) updateMelee(seconds, now);
       if (enemiesAlerted && playerHealth.value && ranged.health.value) updateRanged(seconds, now);
       if (playerHealth.value) updateSlimeShots(seconds, now);
-      if (playerHealth.value) collectRewards();
+      if (playerHealth.value) {
+        if (dungeon === firstRoom) collectRewards();
+        updateRoomTransition();
+      }
       if (!playerHealth.value) finishedAt = now;
       updatePlayTime(now);
       if (!playerHealth.value) stageStatus.textContent = `도전 종료 · 기록 ${playTime.textContent}`;
