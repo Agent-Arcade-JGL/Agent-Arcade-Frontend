@@ -43,8 +43,9 @@
     .tile:nth-child(3n) { background-color: #5a6e49; }
     .tile:nth-child(7n) { background-color: #4e6241; }
 
-    /* 양발 위치를 기준으로 이미지를 위쪽에 그린다. */
-    .player {
+    /* 바닥에 닿는 위치를 기준으로 캐릭터를 위쪽에 그린다. */
+    .player,
+    .slime {
       position: absolute;
       z-index: 1;
       width: auto;
@@ -97,7 +98,7 @@
 </head>
 <body>
   <!-- 타일이 들어갈 방을 만들고 스크린 리더에 배경의 모습을 설명한다. -->
-  <div id="dungeon" role="img" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 잔디 바닥 가장자리에 작은 젤리 자국이 있다. 붉은 깃털 기사가 서 있다."></div>
+  <div id="dungeon" role="img" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 잔디 바닥 가장자리에 작은 젤리 자국이 있다. 붉은 깃털 기사 맞은편에는 비취색 슬라임이 있다."></div>
 
   <script>
     function createDungeon(width, height) {
@@ -162,6 +163,22 @@
     player.alt = "";
     player.style.height = `${playerHeight / rows * 100}%`;
     room.append(player);
+
+    // 시작 칸은 방 중심을 기준으로 뒤집고, 칸 안에서 발이 놓이는 위치는 그대로 사용한다.
+    const playerTileX = Math.floor(playerPosition.x);
+    const playerTileY = Math.floor(playerPosition.y);
+    const slimeX = columns - 1 - playerTileX + (playerPosition.x - playerTileX);
+    const slimeY = rows - 1 - playerTileY + (playerPosition.y - playerTileY);
+    const slime = document.createElement("img");
+    slime.className = "slime";
+    slime.src = "./moss-slime.png";
+    slime.alt = "";
+    slime.style.left = `${slimeX / columns * 100}%`;
+    slime.style.top = `${slimeY / rows * 100}%`;
+    // 몸통 밑면을 배치 기준점에 맞추고 높이는 플레이어의 70%로 설정한다.
+    slime.style.setProperty("--foot-offset", "-50%");
+    slime.style.height = `${playerHeight * 0.7 / rows * 100}%`;
+    room.append(slime);
 
     const frameSize = 128;
     const frameCount = 4;
