@@ -1,0 +1,2223 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>드래곤 길들이기</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #101821;
+      color: #eef2f6;
+      font: 15px system-ui, "Malgun Gothic", sans-serif;
+    }
+
+    main {
+      width: min(1000px, 95vw);
+    }
+
+    /* 화면이 좁으면 방도 같이 줄어든다 */
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 6px;
+    }
+
+    .hud {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 20px;
+      margin: 10px 0;
+    }
+
+    .hud b {
+      color: #ffd166;
+    }
+
+    button {
+      padding: 6px 12px;
+      border: 1px solid #3c4655;
+      border-radius: 6px;
+      background: #1b2430;
+      color: #eef2f6;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    .help {
+      color: #9aa8b6;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="hud">
+      <span>목숨 <b id="lives-text"></b></span>
+      <span>체력 <b id="hp-text"></b></span>
+      <span>공격력 <b id="power-text"></b></span>
+      <span>재화 <b id="gold-text"></b></span>
+      <span>슬라임 동료 <b id="ally-text"></b></span>
+      <span>단계 <b id="level-text"></b></span>
+    </div>
+
+    <canvas id="game"></canvas>
+
+    <div class="hud">
+      <button id="buy-power" type="button"></button>
+      <button id="buy-hp" type="button"></button>
+    </div>
+    <p class="help">WASD 이동 · Space 공격 · 1 / 2 강화 · 쓰러지면 R로 다시 시작</p>
+  </main>
+
+  <script>
+    // ===== 설정값 (숫자는 예시라서 플레이해 보며 바꿔도 된다) =====
+
+    // 방
+    const TILE_SIZE = 40;   // 한 칸 크기(px)
+    const COLS = 25;        // 가로 칸 수
+    const ROWS = 14;        // 세로 칸 수
+
+    // 플레이어
+    const PLAYER_SIZE = 30;
+    const PLAYER_SPEED = 200;            // 1초에 움직이는 px
+    const PLAYER_MAX_HP = 100;
+    const PLAYER_POWER = 10;             // 공격력
+    const PLAYER_ATTACK_RANGE = 1.5 * TILE_SIZE;
+    const PLAYER_WINDUP_MS = 250;        // 휘두르기 전 준비 시간
+    const PLAYER_COOLDOWN_MS = 450;
+    const PLAYER_SWING_MS = 150;         // 휘두르는 모습이 보이는 시간
+
+    // 몬스터
+    const MONSTER_SIZE = 36;
+    const MONSTER_SPEED = 110;
+    const MONSTER_BASE_HP = 60;
+    const MONSTER_HP_PER_LEVEL = 20;     // 레벨이 오를 때마다 늘어나는 체력
+    const MONSTER_DAMAGE = 10;
+    const DETECT_RANGE = 10 * TILE_SIZE; // 이 안에 들어오면 쫓아온다
+    const LEAVE_RANGE = 12 * TILE_SIZE;  // 쫓는 중에는 이만큼 멀어져야 멈춘다
+    const ATTACK_RANGE = 2 * TILE_SIZE;
+    const ATTACK_COOLDOWN_MS = 1500;
+    const ATTACK_WINDUP_MS = 500;        // 준비
+    const ATTACK_STRIKE_MS = 200;        // 타격
+    const ATTACK_RECOVER_MS = 400;       // 후딜
+
+    // 단계와 보스 (1~4단계는 일반 해골, 5단계는 보스)
+    const MAX_LEVEL = 5;
+    const BOSS_HP = 200;
+    const BOSS_SIZE = 46;
+    const BOSS_SPEED = 120;
+    const BOSS_DAMAGE = 15;
+    const BOSS_ATTACK_RANGE = 2.5 * TILE_SIZE;
+    const BOSS_WINDUP_MS = 350;          // 일반 해골보다 빨리 때린다
+    const BOSS_DRAW_SCALE = 1.6;
+    const RAGE_SPEED = 150;              // 체력이 절반 아래로 떨어지면 분노한다
+    const RAGE_DAMAGE = 20;
+    const CLEAR_DELAY_MS = 1800;         // 보스를 잡고 클리어 화면이 뜨기까지
+
+    // 쫄병 (해골 머리): 3단계부터 몬스터 양옆에 2마리
+    const MINION_START_LEVEL = 3;
+    const MINION_HP = 20;
+    const MINION_SIZE = 22;
+    const MINION_SPEED = 130;
+    const MINION_DAMAGE = 3;              // 아주 약한 공격
+    const MINION_ATTACK_RANGE = 0.9 * TILE_SIZE;
+    const MINION_WINDUP_MS = 300;
+    const MINION_STRIKE_MS = 150;
+    const MINION_RECOVER_MS = 300;
+    const MINION_COOLDOWN_MS = 1200;
+    const GUARD_OFFSET = 55;              // 몬스터 옆 지키는 자리까지 거리
+    const GUARD_RADIUS = 3.5 * TILE_SIZE; // 내가 몬스터에게 이만큼 다가오면 막아선다
+    const GUARD_LEASH = 4.5 * TILE_SIZE;  // 몬스터와 이보다 멀어지면 자리로 돌아간다
+
+    // 내 동료 슬라임 (쫄병을 잡으면 나오는 상자에서 튀어나온다)
+    const MAX_ALLIES = 4;
+    const SLIME_SIZE = 16;
+    const SLIME_SPEED = 170;
+    const SLIME_DAMAGE = 4;
+    const SLIME_ATTACK_RANGE = 0.8 * TILE_SIZE;
+    const SLIME_COOLDOWN_MS = 1000;
+    const SLIME_DETECT_RANGE = 5 * TILE_SIZE;  // 내 주변 이 안에 있는 적만 노린다
+    const SLIME_BORN_MS = 450;                 // 상자에서 튀어나오는 시간
+    const SLIME_CHEST_FADE_MS = 600;           // 열린 상자가 사라지는 시간
+    const SLIME_COLOR = '#6be38a';
+
+    // 슬라임이 나를 따라다닐 때 서는 자리 (나를 기준으로)
+    const ALLY_SPOTS = [
+      { x: -30, y: 16 },
+      { x: 30, y: 16 },
+      { x: -18, y: 34 },
+      { x: 18, y: 34 },
+    ];
+    const KEEP_DISTANCE = 1.5 * TILE_SIZE; // 이보다 가까우면 뒤로 물러난다
+    const DODGE_SPEED = 320;
+    const DODGE_MS = 300;
+    const DODGE_COOLDOWN_MS = 3000;
+    const DECISION_MS = 150;             // 몬스터가 판단하는 주기
+    const RESPAWN_MS = 2000;
+
+    // 재화와 강화
+    const GOLD_PER_LEVEL = 5;            // 처치 재화 = 몬스터 레벨 × 5
+    const UPGRADE_COST = 10;
+    const POWER_UP = 5;
+    const HP_UP = 20;
+
+    // 목숨과 보물 상자
+    const START_LIVES = 1;               // 처음 목숨 (지금 살아 있는 것 포함)
+    const MAX_LIVES = 5;
+    const REVIVE_INVINCIBLE_MS = 1500;   // 부활 직후 무적 시간
+    const CHEST_POP_MS = 450;            // 상자가 튀어나오는 시간
+    const CHEST_WAIT_MS = 300;           // 바닥에 놓여 있는 시간
+    const CHEST_SPEED = 450;             // 나에게 날아오는 속도(px/초)
+    const CHEST_PICKUP_RANGE = 16;       // 이만큼 가까워지면 흡수
+
+    // 색깔 (이미지를 넣기 전까지 쓰는 네모 색)
+    const WALL_COLOR = '#4a4f5c';
+    const FLOOR_COLOR = '#2a2f38';
+    const GRID_COLOR = '#22262e';
+    // 플레이어(엘프 기사) 색
+    const SKIN_COLOR = '#f6e3d6';
+    const SILVER_HAIR = '#e6e8f2';
+    const SILVER_SHADE = '#b9bfd6';
+    const ARMOR_BLUE = '#34479a';
+    const ARMOR_DARK = '#232f6b';
+    const GOLD_COLOR = '#d8b56a';
+    const CAPE_COLOR = '#2a2638';
+    const EYE_COLOR = '#9fd3ff';
+    const PLAYER_DRAW_SCALE = 1.15;  // 그림 크기 (부딪히는 크기와는 따로)
+    // 해골 몬스터 색
+    const BONE_COLOR = '#e8e0c8';
+    const HAIR_COLOR = '#d8d8e2';
+    const ROBE_COLOR = '#2b2433';
+    const ARMOR_COLOR = '#3a3344';
+    const TRIM_COLOR = '#8c8a99';
+    const FLAME_COLORS = ['#6a2bd9', '#9b5cff', '#d9c2ff'];  // 바깥 → 안쪽
+    const MONSTER_DRAW_SCALE = 1.1;  // 그림 크기 (부딪히는 크기와는 따로)
+
+    // 전투 효과 색
+    const PLAYER_FX_COLOR = '#5cd6ff';   // 기사: 푸른 번개
+    const MONSTER_FX_COLOR = '#b06bff';  // 해골: 보라 불꽃
+
+    // 몬스터가 할 수 있는 행동 목록
+    const ACTIONS = ['IDLE', 'CHASE', 'ATTACK', 'KEEP_DISTANCE', 'DODGE'];
+
+    // ===== 캔버스 준비 =====
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    canvas.width = COLS * TILE_SIZE;
+    canvas.height = ROWS * TILE_SIZE;
+
+    // ===== 1단계: 방 =====
+    // # 은 벽, . 은 바닥
+    function createRoom() {
+      const room = [];
+
+      for (let row = 0; row < ROWS; row++) {
+        let line = '';
+
+        for (let col = 0; col < COLS; col++) {
+          const isEdge = row === 0 || row === ROWS - 1 || col === 0 || col === COLS - 1;
+
+          if (isEdge) {
+            line += '#';
+          } else {
+            line += '.';
+          }
+        }
+
+        room.push(line);
+      }
+
+      return room;
+    }
+
+    const room = createRoom();
+
+    // ===== 게임에 나오는 것들 =====
+    let player;
+    let monster;
+    let gameOver = false;
+    let gameCleared = false;
+    let clearAt = 0;             // 클리어 화면을 띄울 시각
+    let startTime = 0;           // 이번 판을 시작한 시각
+    let clearSeconds = 0;        // 클리어까지 걸린 시간(초)
+    let respawnAt = 0;           // 다음 몬스터가 나올 시각
+    let lastDecisionTime = 0;
+    const keys = {};
+
+    function createPlayer() {
+      return {
+        x: 4 * TILE_SIZE,
+        y: (ROWS / 2) * TILE_SIZE,
+        size: PLAYER_SIZE,
+        hp: PLAYER_MAX_HP,
+        maxHp: PLAYER_MAX_HP,
+        power: PLAYER_POWER,
+        gold: 0,
+        lives: START_LIVES,
+        invincibleUntil: 0,      // 이 시각까지는 맞지 않는다
+        facing: 1,              // 1이면 오른쪽, -1이면 왼쪽을 본다
+        moving: false,
+        windingUp: false,        // 공격 준비 중인지
+        windupStart: 0,
+        lastAttackTime: -Infinity,
+        swingUntil: 0,
+        hurtUntil: 0,
+      };
+    }
+
+    function createMonster(level, x, y) {
+      const isBoss = level === MAX_LEVEL;
+
+      // 일반 해골 능력치
+      let maxHp = MONSTER_BASE_HP + (level - 1) * MONSTER_HP_PER_LEVEL;
+      let size = MONSTER_SIZE;
+      let speed = MONSTER_SPEED;
+      let damage = MONSTER_DAMAGE;
+      let attackRange = ATTACK_RANGE;
+      let windupMs = ATTACK_WINDUP_MS;
+      let drawScale = MONSTER_DRAW_SCALE;
+
+      // 보스는 더 크고, 세고, 빠르다
+      if (isBoss) {
+        maxHp = BOSS_HP;
+        size = BOSS_SIZE;
+        speed = BOSS_SPEED;
+        damage = BOSS_DAMAGE;
+        attackRange = BOSS_ATTACK_RANGE;
+        windupMs = BOSS_WINDUP_MS;
+        drawScale = BOSS_DRAW_SCALE;
+      }
+
+      return {
+        x: x,
+        y: y,
+        size: size,
+        level: level,
+        isBoss: isBoss,
+        enraged: false,          // 보스가 분노했는지
+        speed: speed,
+        damage: damage,
+        attackRange: attackRange,
+        windupMs: windupMs,
+        drawScale: drawScale,
+        hp: maxHp,
+        maxHp: maxHp,
+        alive: true,
+        action: 'IDLE',
+        attackPhase: 'none',     // none, windup, strike, recover, done
+        attackStart: 0,
+        lastAttackTime: -Infinity,
+        hasHit: false,           // 이번 공격에서 이미 때렸는지
+        dodgeStart: 0,
+        lastDodgeTime: -Infinity,
+        hurtUntil: 0,
+      };
+    }
+
+    function startGame() {
+      player = createPlayer();
+      monster = createMonster(1, 18 * TILE_SIZE, (ROWS / 2) * TILE_SIZE);
+      gameOver = false;
+      gameCleared = false;
+      clearAt = 0;
+      startTime = lastTime;
+      clearEffects();
+      chests = [];
+      minions = [];
+      allies = [];
+      updateHud();
+    }
+
+    // ===== 2단계: 이동과 벽 충돌 =====
+    // 네모가 벽 칸과 겹치는지 확인한다
+    function hitsWall(x, y, size) {
+      const half = size / 2;
+      const left = Math.floor((x - half) / TILE_SIZE);
+      const right = Math.floor((x + half - 1) / TILE_SIZE);
+      const top = Math.floor((y - half) / TILE_SIZE);
+      const bottom = Math.floor((y + half - 1) / TILE_SIZE);
+
+      for (let row = top; row <= bottom; row++) {
+        for (let col = left; col <= right; col++) {
+          if (room[row][col] === '#') {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    // 가로, 세로를 따로 움직여서 벽에 닿아도 미끄러지듯 움직인다
+    function moveBy(thing, dx, dy) {
+      if (!hitsWall(thing.x + dx, thing.y, thing.size)) {
+        thing.x += dx;
+      }
+      if (!hitsWall(thing.x, thing.y + dy, thing.size)) {
+        thing.y += dy;
+      }
+    }
+
+    function getDistance(a, b) {
+      return Math.hypot(b.x - a.x, b.y - a.y);
+    }
+
+    // a에서 b로 가는 방향 (길이 1)
+    function getDirection(a, b) {
+      const distance = getDistance(a, b) || 1;
+      return { x: (b.x - a.x) / distance, y: (b.y - a.y) / distance };
+    }
+
+    function movePlayer(dt) {
+      let dx = 0;
+      let dy = 0;
+
+      if (keys.KeyW) dy -= 1;
+      if (keys.KeyS) dy += 1;
+      if (keys.KeyA) dx -= 1;
+      if (keys.KeyD) dx += 1;
+
+      if (dx !== 0) player.facing = dx;
+      player.moving = dx !== 0 || dy !== 0;
+
+      // 대각선이 더 빨라지지 않게 맞춘다
+      if (dx !== 0 && dy !== 0) {
+        dx *= Math.SQRT1_2;
+        dy *= Math.SQRT1_2;
+      }
+
+      moveBy(player, dx * PLAYER_SPEED * dt, dy * PLAYER_SPEED * dt);
+    }
+
+    // ===== 5단계: 플레이어 무기 =====
+    function tryPlayerAttack(now) {
+      const ready = now - player.lastAttackTime >= PLAYER_COOLDOWN_MS;
+
+      if (ready && !player.windingUp) {
+        player.windingUp = true;
+        player.windupStart = now;
+      }
+    }
+
+    function updatePlayerAttack(now) {
+      if (!player.windingUp) return;
+      if (now - player.windupStart < PLAYER_WINDUP_MS) return;
+
+      // 준비가 끝나면 휘두른다
+      player.windingUp = false;
+      player.lastAttackTime = now;
+      player.swingUntil = now + PLAYER_SWING_MS;
+      addRing(player.x, player.y, PLAYER_ATTACK_RANGE, PLAYER_FX_COLOR, 250, now);
+
+      if (monster.alive && getDistance(player, monster) <= PLAYER_ATTACK_RANGE) {
+        hitMonster(now);
+      }
+
+      // 범위 안의 쫄병도 함께 벤다
+      for (const m of minions) {
+        if (m.alive && getDistance(player, m) <= PLAYER_ATTACK_RANGE) {
+          addBolt(player.x, player.y - 10, m.x, m.y - 6, now);
+          damageMinion(m, player.power, now, PLAYER_FX_COLOR, '#bff3ff');
+        }
+      }
+    }
+
+    function hitMonster(now) {
+      // 칼끝에서 몬스터까지 번개가 튄다
+      addBolt(player.x, player.y - 10, monster.x, monster.y - 10, now);
+      addBolt(player.x, player.y - 10, monster.x, monster.y - 10, now);
+      addParticles(monster.x, monster.y - 10, '#ffffff', 6, 160);
+      shake(now, 80);
+
+      damageMonster(player.power, now, PLAYER_FX_COLOR, '#bff3ff');
+    }
+
+    // 몬스터 체력을 깎는다 (나와 슬라임 동료가 같이 쓴다)
+    function damageMonster(amount, now, color, textColor) {
+      monster.hp -= amount;
+      monster.hurtUntil = now + 120;
+      addParticles(monster.x, monster.y - 10, color, 14, 220);
+      addText(monster.x, monster.y - 40, String(amount), textColor, now);
+
+      if (monster.hp <= 0) {
+        killMonster(now);
+        return;
+      }
+
+      // 보스는 체력이 절반 아래로 떨어지면 분노한다
+      if (monster.isBoss && !monster.enraged && monster.hp <= monster.maxHp / 2) {
+        enrageBoss(now);
+      }
+    }
+
+    function enrageBoss(now) {
+      monster.enraged = true;
+      monster.speed = RAGE_SPEED;
+      monster.damage = RAGE_DAMAGE;
+
+      addRing(monster.x, monster.y, 90, '#ff4b5c', 600, now);
+      addParticles(monster.x, monster.y, '#ff4b5c', 24, 240);
+      addText(monster.x, monster.y - 70, '분노!', '#ff6b7a', now);
+      shake(now, 250);
+    }
+
+    // ===== 7단계: 재화 =====
+    function killMonster(now) {
+      monster.hp = 0;
+      monster.alive = false;
+      const gold = monster.level * GOLD_PER_LEVEL;
+      player.gold += gold;
+      respawnAt = now + RESPAWN_MS;
+
+      // 보라 영혼이 흩어지며 사라진다
+      addRing(monster.x, monster.y, 70, MONSTER_FX_COLOR, 500, now);
+      addParticles(monster.x, monster.y, MONSTER_FX_COLOR, 30, 260);
+      addParticles(monster.x, monster.y, BONE_COLOR, 10, 180);
+      addText(monster.x, monster.y - 50, '+' + gold + ' 재화', GOLD_COLOR, now);
+
+      // 죽은 자리에서 목숨 상자가 튀어나온다
+      dropChest(monster.x, monster.y, now, 'life');
+
+      // 지키던 몬스터가 쓰러지면 쫄병도 부서진다 (상자는 안 나온다)
+      crumbleMinions(monster);
+
+      // 보스를 잡으면 잠시 뒤 클리어
+      if (monster.isBoss) {
+        clearAt = now + CLEAR_DELAY_MS;
+        addText(monster.x, monster.y - 80, '보스 처치!', '#ffffff', now);
+        shake(now, 300);
+      }
+
+      updateHud();
+    }
+
+    // 플레이어와 멀리 떨어진 곳에 한 단계 강해진 몬스터를 만든다
+    function respawnMonster(now) {
+      let x = 0;
+      let y = 0;
+
+      do {
+        x = (2 + Math.floor(Math.random() * (COLS - 4))) * TILE_SIZE;
+        y = (2 + Math.floor(Math.random() * (ROWS - 4))) * TILE_SIZE;
+      } while (Math.hypot(x - player.x, y - player.y) < 8 * TILE_SIZE);
+
+      monster = createMonster(monster.level + 1, x, y);
+      spawnMinions(monster, now);
+
+      if (monster.isBoss) {
+        addRing(monster.x, monster.y, 100, MONSTER_FX_COLOR, 800, now);
+        addParticles(monster.x, monster.y, MONSTER_FX_COLOR, 30, 260);
+        addText(monster.x, monster.y - 80, '보스 등장!', '#ff8fd0', now);
+        shake(now, 300);
+      }
+
+      updateHud();
+    }
+
+    // ===== 3~6단계: 몬스터 AI (관측 → 판단 → 실행) =====
+
+    // 관측: 판단에 필요한 값만 모은다
+    function observe(now) {
+      const distance = getDistance(monster, player);
+
+      // 쫓는 중이면 더 넓은 범위를 써서 경계에서 덜 떨리게 한다
+      let detectLimit = DETECT_RANGE;
+      if (monster.action !== 'IDLE') {
+        detectLimit = LEAVE_RANGE;
+      }
+
+      return {
+        current: monster.action,
+        distance: distance,
+        inDetectRange: distance <= detectLimit,
+        inAttackRange: distance <= monster.attackRange,
+        hpRatio: monster.hp / monster.maxHp,
+        playerHpRatio: player.hp / player.maxHp,
+        attackReady: now - monster.lastAttackTime >= ATTACK_COOLDOWN_MS,
+        playerWindingUp: player.windingUp,
+        canDodge: now - monster.lastDodgeTime >= DODGE_COOLDOWN_MS,
+        attackFinished: monster.attackPhase === 'done',
+        dodgeFinished: now - monster.dodgeStart >= DODGE_MS,
+      };
+    }
+
+    // 판단: 규칙은 여기에만 둔다. 나중에 학습한 AI로 이 함수만 바꾸면 된다
+    function decide(state) {
+      // 공격은 한 번 시작하면 끝까지 한다 (공격 중에는 피하지 않는다)
+      if (state.current === 'ATTACK') {
+        if (state.attackFinished) return 'KEEP_DISTANCE';
+        return 'ATTACK';
+      }
+
+      // 피하는 중이면 다 피한 뒤 다시 쫓는다
+      if (state.current === 'DODGE') {
+        if (state.dodgeFinished) return 'CHASE';
+        return 'DODGE';
+      }
+
+      if (state.playerWindingUp && state.canDodge) return 'DODGE';
+      if (state.inAttackRange && state.attackReady) return 'ATTACK';
+      if (state.inAttackRange) return 'KEEP_DISTANCE';
+      if (state.inDetectRange) return 'CHASE';
+      return 'IDLE';
+    }
+
+    // 행동이 바뀌는 순간에 한 번만 할 일
+    function changeAction(next, now) {
+      if (next === monster.action) return;
+
+      if (next === 'ATTACK') {
+        monster.attackPhase = 'windup';
+        monster.attackStart = now;
+        monster.lastAttackTime = now;
+        monster.hasHit = false;
+        monster.waveShown = false;
+      }
+
+      if (next === 'DODGE') {
+        monster.dodgeStart = now;
+        monster.lastDodgeTime = now;
+      }
+
+      monster.action = next;
+    }
+
+    // 실행: 고른 행동대로 움직인다
+    function runAction(dt, now) {
+      const toPlayer = getDirection(monster, player);
+
+      if (monster.action === 'CHASE') {
+        moveBy(monster, toPlayer.x * monster.speed * dt, toPlayer.y * monster.speed * dt);
+      }
+
+      if (monster.action === 'KEEP_DISTANCE') {
+        if (getDistance(monster, player) < KEEP_DISTANCE) {
+          moveBy(monster, -toPlayer.x * monster.speed * 0.6 * dt, -toPlayer.y * monster.speed * 0.6 * dt);
+        }
+      }
+
+      if (monster.action === 'DODGE') {
+        moveBy(monster, -toPlayer.x * DODGE_SPEED * dt, -toPlayer.y * DODGE_SPEED * dt);
+      }
+
+      if (monster.action === 'ATTACK') {
+        updateMonsterAttack(now);
+      }
+    }
+
+    // 4단계: 공격은 준비 → 타격 → 후딜 순서로 진행된다
+    function updateMonsterAttack(now) {
+      const time = now - monster.attackStart;
+      const windup = monster.windupMs;   // 보스는 준비 시간이 더 짧다
+
+      if (time < windup) {
+        monster.attackPhase = 'windup';
+      } else if (time < windup + ATTACK_STRIKE_MS) {
+        monster.attackPhase = 'strike';
+
+        // 내려치는 순간 보라 충격파가 한 번 퍼진다
+        if (!monster.waveShown) {
+          monster.waveShown = true;
+          addRing(monster.x, monster.y, monster.attackRange, MONSTER_FX_COLOR, 300, now);
+          addParticles(monster.x, monster.y, MONSTER_FX_COLOR, 16, 200);
+        }
+
+        if (!monster.hasHit && getDistance(monster, player) <= monster.attackRange) {
+          monster.hasHit = true;
+          hitPlayer(now, monster.damage);
+        }
+      } else if (time < windup + ATTACK_STRIKE_MS + ATTACK_RECOVER_MS) {
+        monster.attackPhase = 'recover';
+      } else {
+        monster.attackPhase = 'done';
+      }
+    }
+
+    function hitPlayer(now, damage) {
+      // 부활 직후에는 맞지 않는다
+      if (now < player.invincibleUntil) return;
+
+      player.hp = Math.max(0, player.hp - damage);
+      player.hurtUntil = now + 150;
+      addParticles(player.x, player.y - 10, '#ff6b81', 12, 200);
+      addText(player.x, player.y - 45, '-' + damage, '#ff8a8a', now);
+      shake(now, 150);
+      updateHud();
+
+      if (player.hp <= 0) {
+        // 목숨이 남아 있으면 부활하고, 없으면 끝난다
+        if (player.lives > 1) {
+          revivePlayer(now);
+        } else {
+          gameOver = true;
+        }
+      }
+    }
+
+    function revivePlayer(now) {
+      player.lives -= 1;
+      player.hp = player.maxHp;
+      player.invincibleUntil = now + REVIVE_INVINCIBLE_MS;
+
+      addRing(player.x, player.y, 70, GOLD_COLOR, 600, now);
+      addParticles(player.x, player.y, GOLD_COLOR, 24, 220);
+      addText(player.x, player.y - 50, '부활!', GOLD_COLOR, now);
+      updateHud();
+    }
+
+    function updateMonster(dt, now) {
+      if (!monster.alive) {
+        // 보스가 쓰러졌으면 클리어, 아니면 다음 단계 몬스터가 나온다
+        if (monster.isBoss) {
+          if (now >= clearAt) {
+            gameCleared = true;
+            clearSeconds = Math.round((now - startTime) / 1000);
+          }
+        } else if (now >= respawnAt) {
+          respawnMonster(now);
+        }
+        return;
+      }
+
+      // 판단은 150ms마다, 움직임은 매 프레임
+      if (now - lastDecisionTime >= DECISION_MS) {
+        lastDecisionTime = now;
+        const state = observe(now);
+        const next = decide(state);
+        changeAction(next, now);
+      }
+
+      runAction(dt, now);
+    }
+
+    // ===== 7단계: 강화 =====
+    function buyPower() {
+      if (player.gold < UPGRADE_COST) return;
+      player.gold -= UPGRADE_COST;
+      player.power += POWER_UP;
+      addParticles(player.x, player.y, GOLD_COLOR, 16, 150);
+      addText(player.x, player.y - 45, '공격력 +' + POWER_UP, GOLD_COLOR, lastTime);
+      updateHud();
+    }
+
+    function buyMaxHp() {
+      if (player.gold < UPGRADE_COST) return;
+      player.gold -= UPGRADE_COST;
+      player.maxHp += HP_UP;
+      player.hp += HP_UP;
+      addParticles(player.x, player.y, '#5ee07a', 16, 150);
+      addText(player.x, player.y - 45, '최대 체력 +' + HP_UP, '#8af5a2', lastTime);
+      updateHud();
+    }
+
+    // ===== 전투 효과 =====
+    let particles = [];   // 튀는 빛 조각
+    let rings = [];       // 퍼지는 원 (충격파)
+    let bolts = [];       // 번개
+    let texts = [];       // 떠오르는 숫자와 글자
+    let shakeUntil = 0;
+
+    function clearEffects() {
+      particles = [];
+      rings = [];
+      bolts = [];
+      texts = [];
+      shakeUntil = 0;
+    }
+
+    function addParticles(x, y, color, count, speed) {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const power = speed * (0.3 + Math.random() * 0.7);
+
+        particles.push({
+          x: x,
+          y: y,
+          vx: Math.cos(angle) * power,
+          vy: Math.sin(angle) * power,
+          life: 0.5,
+          maxLife: 0.5,
+          size: 1.5 + Math.random() * 2.5,
+          color: color,
+        });
+      }
+    }
+
+    function addRing(x, y, radius, color, duration, now) {
+      rings.push({ x: x, y: y, radius: radius, color: color, start: now, duration: duration });
+    }
+
+    // 두 점 사이를 지그재그로 잇는 번개
+    function addBolt(x1, y1, x2, y2, now) {
+      const points = [];
+      const steps = 8;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const length = Math.hypot(dx, dy) || 1;
+
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        // 양 끝은 그대로 두고 가운데만 옆으로 흔든다
+        let wobble = (Math.random() - 0.5) * 22;
+        if (i === 0 || i === steps) wobble = 0;
+
+        points.push({
+          x: x1 + dx * t + (-dy / length) * wobble,
+          y: y1 + dy * t + (dx / length) * wobble,
+        });
+      }
+
+      bolts.push({ points: points, start: now, duration: 160 });
+    }
+
+    function addText(x, y, text, color, now) {
+      texts.push({ x: x, y: y, text: text, color: color, start: now, duration: 800 });
+    }
+
+    function shake(now, duration) {
+      shakeUntil = Math.max(shakeUntil, now + duration);
+    }
+
+    function updateEffects(dt, now) {
+      for (const p of particles) {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 0.92;
+        p.vy *= 0.92;
+        p.life -= dt;
+      }
+
+      particles = particles.filter(function (p) { return p.life > 0; });
+      rings = rings.filter(function (r) { return now - r.start < r.duration; });
+      bolts = bolts.filter(function (b) { return now - b.start < b.duration; });
+      texts = texts.filter(function (t) { return now - t.start < t.duration; });
+    }
+
+    // 바닥에 도는 마법진. progress는 0~1 (준비가 얼마나 됐는지)
+    function drawMagicCircle(x, y, radius, color, progress, now) {
+      // 원 반지름이 음수가 되면 그리기가 멈추므로 0~1 사이로 맞춘다
+      progress = Math.max(0, Math.min(progress, 1));
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.globalAlpha = 0.35 + progress * 0.5;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 10;
+
+      // 안쪽이 점점 차오른다
+      ctx.globalAlpha = 0.12 * progress;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * progress, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.35 + progress * 0.5;
+
+      // 두 겹 원
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 0.8, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 테두리를 따라 도는 가시 8개
+      ctx.rotate(now / 600);
+      for (let i = 0; i < 8; i++) {
+        ctx.rotate(Math.PI / 4);
+        ctx.beginPath();
+        ctx.moveTo(radius - 4, 0);
+        ctx.lineTo(radius + 10, -3);
+        ctx.lineTo(radius + 14, 0);
+        ctx.lineTo(radius + 10, 3);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // 안쪽 별 모양은 반대로 돈다
+      ctx.rotate(-now / 300);
+      ctx.beginPath();
+      for (let i = 0; i < 5; i++) {
+        const angle = (i * 4 * Math.PI) / 5;
+        const px = Math.cos(angle) * radius * 0.8;
+        const py = Math.sin(angle) * radius * 0.8;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // 캐릭터 아래에 깔리는 효과
+    function drawGroundEffects(now) {
+      if (player.windingUp) {
+        const progress = Math.min((now - player.windupStart) / PLAYER_WINDUP_MS, 1);
+        drawMagicCircle(player.x, player.y + 10, PLAYER_ATTACK_RANGE, PLAYER_FX_COLOR, progress, now);
+      }
+
+      if (monster.alive && monster.action === 'ATTACK' && monster.attackPhase === 'windup') {
+        const progress = Math.min((now - monster.attackStart) / monster.windupMs, 1);
+        drawMagicCircle(monster.x, monster.y + 10, monster.attackRange, MONSTER_FX_COLOR, progress, now);
+      }
+
+      // 쫄병도 깨물기 전에 작은 마법진이 뜬다
+      for (const m of minions) {
+        if (m.alive && m.action === 'ATTACK' && m.attackPhase === 'windup') {
+          const progress = (now - m.attackStart) / MINION_WINDUP_MS;
+          drawMagicCircle(m.x, m.y + 8, MINION_ATTACK_RANGE, MONSTER_FX_COLOR, progress, now);
+        }
+      }
+    }
+
+    // 캐릭터 위에 그려지는 효과
+    function drawEffects(now) {
+      ctx.save();
+
+      // 퍼지는 원
+      for (const r of rings) {
+        const t = (now - r.start) / r.duration;
+        ctx.globalAlpha = 1 - t;
+        ctx.strokeStyle = r.color;
+        ctx.shadowColor = r.color;
+        ctx.shadowBlur = 15;
+        ctx.lineWidth = 4 * (1 - t) + 1;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, r.radius * (0.4 + 0.6 * t), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 번개: 색 있는 굵은 선 위에 흰 가는 선
+      for (const b of bolts) {
+        ctx.globalAlpha = 1 - (now - b.start) / b.duration;
+        ctx.shadowColor = PLAYER_FX_COLOR;
+        ctx.shadowBlur = 14;
+
+        for (const style of [[PLAYER_FX_COLOR, 4], ['#ffffff', 1.5]]) {
+          ctx.strokeStyle = style[0];
+          ctx.lineWidth = style[1];
+          ctx.beginPath();
+          ctx.moveTo(b.points[0].x, b.points[0].y);
+          for (const p of b.points) ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        }
+      }
+
+      // 빛 조각
+      ctx.shadowBlur = 8;
+      for (const p of particles) {
+        ctx.globalAlpha = p.life / p.maxLife;
+        ctx.fillStyle = p.color;
+        ctx.shadowColor = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 떠오르는 글자
+      ctx.shadowBlur = 0;
+      ctx.font = 'bold 18px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#000000';
+      for (const t of texts) {
+        const progress = (now - t.start) / t.duration;
+        const y = t.y - progress * 30;
+        ctx.globalAlpha = 1 - progress * progress;
+        ctx.strokeText(t.text, t.x, y);
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, t.x, y);
+      }
+
+      ctx.restore();
+    }
+
+    // ===== 쫄병: 몬스터를 지키는 해골 머리 =====
+    let minions = [];
+
+    function createMinion(master, side) {
+      let x = master.x + side * GUARD_OFFSET;
+      let y = master.y;
+
+      // 벽 안에 생기면 몬스터 자리에서 시작한다
+      if (hitsWall(x, y, MINION_SIZE)) {
+        x = master.x;
+        y = master.y;
+      }
+
+      return {
+        x: x,
+        y: y,
+        size: MINION_SIZE,
+        side: side,              // -1이면 왼쪽, 1이면 오른쪽을 지킨다
+        master: master,          // 지키는 몬스터
+        hp: MINION_HP,
+        maxHp: MINION_HP,
+        alive: true,
+        action: 'GUARD',
+        attackPhase: 'none',
+        attackStart: 0,
+        lastAttackTime: -Infinity,
+        hasHit: false,
+        lastDecisionTime: 0,
+        hurtUntil: 0,
+      };
+    }
+
+    function spawnMinions(master, now) {
+      if (master.level < MINION_START_LEVEL) return;
+
+      minions.push(createMinion(master, -1));
+      minions.push(createMinion(master, 1));
+
+      for (const m of minions) {
+        addParticles(m.x, m.y, MONSTER_FX_COLOR, 8, 120);
+      }
+      addText(master.x, master.y - 60, '쫄병 등장', '#d9c2ff', now);
+    }
+
+    // 관측: 쫄병 판단에 필요한 값
+    function observeMinion(m, now) {
+      return {
+        current: m.action,
+        playerNearMaster: getDistance(m.master, player) <= GUARD_RADIUS,
+        inAttackRange: getDistance(m, player) <= MINION_ATTACK_RANGE + player.size / 2,
+        attackReady: now - m.lastAttackTime >= MINION_COOLDOWN_MS,
+        attackFinished: m.attackPhase === 'done',
+        farFromMaster: getDistance(m, m.master) > GUARD_LEASH,
+      };
+    }
+
+    // 판단: 평소엔 몬스터 옆을 지키고, 내가 몬스터에게 다가오면 막아선다
+    function decideMinion(state) {
+      if (state.current === 'ATTACK' && !state.attackFinished) return 'ATTACK';
+      if (state.farFromMaster) return 'GUARD';
+      if (state.playerNearMaster && state.inAttackRange && state.attackReady) return 'ATTACK';
+      if (state.playerNearMaster && state.inAttackRange) return 'HOLD';
+      if (state.playerNearMaster) return 'CHASE';
+      return 'GUARD';
+    }
+
+    function changeMinionAction(m, next, now) {
+      if (next === m.action) return;
+
+      if (next === 'ATTACK') {
+        m.attackPhase = 'windup';
+        m.attackStart = now;
+        m.lastAttackTime = now;
+        m.hasHit = false;
+      }
+
+      m.action = next;
+    }
+
+    // 실행
+    function runMinionAction(m, dt, now) {
+      if (m.action === 'GUARD') {
+        // 몬스터 옆 자기 자리로 간다
+        const post = { x: m.master.x + m.side * GUARD_OFFSET, y: m.master.y };
+        if (getDistance(m, post) > 4) {
+          const dir = getDirection(m, post);
+          moveBy(m, dir.x * MINION_SPEED * dt, dir.y * MINION_SPEED * dt);
+        }
+      }
+
+      if (m.action === 'CHASE') {
+        const dir = getDirection(m, player);
+        moveBy(m, dir.x * MINION_SPEED * dt, dir.y * MINION_SPEED * dt);
+      }
+
+      if (m.action === 'ATTACK') {
+        updateMinionAttack(m, now);
+      }
+    }
+
+    // 깨물기: 준비 → 타격 → 후딜
+    function updateMinionAttack(m, now) {
+      const time = now - m.attackStart;
+
+      if (time < MINION_WINDUP_MS) {
+        m.attackPhase = 'windup';
+      } else if (time < MINION_WINDUP_MS + MINION_STRIKE_MS) {
+        m.attackPhase = 'strike';
+
+        if (!m.hasHit && getDistance(m, player) <= MINION_ATTACK_RANGE + player.size / 2) {
+          m.hasHit = true;
+          addParticles(player.x, player.y - 8, MONSTER_FX_COLOR, 6, 120);
+          hitPlayer(now, MINION_DAMAGE);
+        }
+      } else if (time < MINION_WINDUP_MS + MINION_STRIKE_MS + MINION_RECOVER_MS) {
+        m.attackPhase = 'recover';
+      } else {
+        m.attackPhase = 'done';
+      }
+    }
+
+    function updateMinions(dt, now) {
+      for (const m of minions) {
+        if (!m.alive) continue;
+
+        if (now - m.lastDecisionTime >= DECISION_MS) {
+          m.lastDecisionTime = now;
+          changeMinionAction(m, decideMinion(observeMinion(m, now)), now);
+        }
+
+        runMinionAction(m, dt, now);
+      }
+
+      minions = minions.filter(function (m) { return m.alive; });
+    }
+
+    // 쫄병 체력을 깎는다 (나와 슬라임 동료가 같이 쓴다)
+    function damageMinion(m, amount, now, color, textColor) {
+      m.hp -= amount;
+      m.hurtUntil = now + 120;
+      addParticles(m.x, m.y - 6, color, 8, 160);
+      addText(m.x, m.y - 26, String(amount), textColor, now);
+
+      if (m.hp <= 0) killMinion(m, now);
+    }
+
+    // 쫄병을 잡으면 슬라임 상자가 나온다
+    function killMinion(m, now) {
+      m.hp = 0;
+      m.alive = false;
+      addParticles(m.x, m.y, BONE_COLOR, 12, 180);
+      addParticles(m.x, m.y, MONSTER_FX_COLOR, 10, 160);
+      dropChest(m.x, m.y, now, 'slime');
+    }
+
+    function crumbleMinions(master) {
+      for (const m of minions) {
+        if (m.alive && m.master === master) {
+          m.alive = false;
+          addParticles(m.x, m.y, BONE_COLOR, 10, 140);
+        }
+      }
+    }
+
+    // ===== 내 동료 슬라임 =====
+    let allies = [];
+
+    function addAlly(x, y, now) {
+      allies.push({
+        x: x,
+        y: y,
+        size: SLIME_SIZE,
+        index: allies.length,    // 따라다닐 때 설 자리 번호
+        bornAt: now,
+        lastAttackTime: -Infinity,
+        hopUntil: 0,             // 몸통 박치기 중인 시각
+        moving: false,
+      });
+      updateHud();
+    }
+
+    // 내 주변에서 슬라임에게 가장 가까운 적 (몬스터나 쫄병)
+    function findSlimeTarget(slime) {
+      const enemies = [];
+      if (monster.alive) enemies.push(monster);
+      for (const m of minions) {
+        if (m.alive) enemies.push(m);
+      }
+
+      let best = null;
+      let bestDistance = Infinity;
+      for (const enemy of enemies) {
+        if (getDistance(player, enemy) > SLIME_DETECT_RANGE) continue;
+
+        const distance = getDistance(slime, enemy);
+        if (distance < bestDistance) {
+          best = enemy;
+          bestDistance = distance;
+        }
+      }
+      return best;
+    }
+
+    function slimeAttack(slime, target, dt, now) {
+      const reach = SLIME_ATTACK_RANGE + target.size / 2;
+
+      // 아직 멀면 다가간다
+      if (getDistance(slime, target) > reach) {
+        const dir = getDirection(slime, target);
+        moveBy(slime, dir.x * SLIME_SPEED * dt, dir.y * SLIME_SPEED * dt);
+        slime.moving = true;
+        return;
+      }
+
+      if (now - slime.lastAttackTime < SLIME_COOLDOWN_MS) return;
+
+      // 통통 튀어서 몸통 박치기
+      slime.lastAttackTime = now;
+      slime.hopUntil = now + 250;
+
+      if (target === monster) {
+        damageMonster(SLIME_DAMAGE, now, SLIME_COLOR, '#a8ffbf');
+      } else {
+        damageMinion(target, SLIME_DAMAGE, now, SLIME_COLOR, '#a8ffbf');
+      }
+    }
+
+    function followPlayer(slime, dt) {
+      const spot = ALLY_SPOTS[slime.index % ALLY_SPOTS.length];
+      const goal = { x: player.x + spot.x, y: player.y + spot.y };
+      const distance = getDistance(slime, goal);
+      if (distance < 4) return;
+
+      // 멀리 떨어지면 서둘러 따라온다
+      let speed = SLIME_SPEED;
+      if (distance > 150) speed = SLIME_SPEED * 1.8;
+
+      const step = Math.min(speed * dt, distance);
+      const dir = getDirection(slime, goal);
+      moveBy(slime, dir.x * step, dir.y * step);
+      slime.moving = true;
+    }
+
+    function updateAllies(dt, now) {
+      for (const slime of allies) {
+        slime.moving = false;
+
+        // 상자에서 막 튀어나오는 중이면 기다린다
+        if (now - slime.bornAt < SLIME_BORN_MS) continue;
+
+        const target = findSlimeTarget(slime);
+        if (target) {
+          slimeAttack(slime, target, dt, now);
+        } else {
+          followPlayer(slime, dt);
+        }
+      }
+    }
+
+    // ===== 보물 상자 =====
+    // type이 'life'면 나에게 날아와 목숨 +1, 'slime'이면 그 자리에서 열리며 슬라임이 나온다
+    let chests = [];
+
+    function dropChest(x, y, now, type) {
+      chests.push({
+        type: type,
+        opened: false,
+        openedAt: 0,
+        x: x,
+        y: y,
+        startX: x,
+        startY: y,
+        // 죽은 자리 근처로 살짝 튀어 떨어진다
+        landX: x + (Math.random() - 0.5) * 40,
+        landY: y + 10,
+        height: 0,               // 공중에 뜬 높이
+        start: now,
+        collected: false,
+      });
+    }
+
+    function updateChests(dt, now) {
+      for (const chest of chests) {
+        const age = now - chest.start;
+
+        if (age < CHEST_POP_MS) {
+          // 포물선을 그리며 튀어나온다
+          const t = age / CHEST_POP_MS;
+          chest.x = chest.startX + (chest.landX - chest.startX) * t;
+          chest.y = chest.startY + (chest.landY - chest.startY) * t;
+          chest.height = Math.sin(Math.PI * t) * 40;
+        } else if (age < CHEST_POP_MS + CHEST_WAIT_MS) {
+          // 잠깐 바닥에 놓여 있다
+          chest.height = 0;
+        } else if (chest.type === 'life') {
+          // 나에게 날아온다
+          flyChestToPlayer(chest, dt, now);
+        } else {
+          // 그 자리에서 열리고, 조금 뒤 사라진다
+          if (!chest.opened) openSlimeChest(chest, now);
+          if (now - chest.openedAt > SLIME_CHEST_FADE_MS) chest.collected = true;
+        }
+      }
+
+      chests = chests.filter(function (chest) { return !chest.collected; });
+    }
+
+    function flyChestToPlayer(chest, dt, now) {
+      const distance = getDistance(chest, player);
+      const step = CHEST_SPEED * dt;
+
+      if (distance <= CHEST_PICKUP_RANGE + step) {
+        collectChest(chest, now);
+        return;
+      }
+
+      const dir = getDirection(chest, player);
+      chest.x += dir.x * step;
+      chest.y += dir.y * step;
+
+      // 날아가며 금빛 가루를 흘린다
+      if (Math.random() < 0.6) addParticles(chest.x, chest.y - 6, GOLD_COLOR, 1, 40);
+    }
+
+    // 상자를 먹으면 목숨이 하나 늘어난다
+    function collectChest(chest, now) {
+      chest.collected = true;
+
+      if (player.lives < MAX_LIVES) {
+        player.lives += 1;
+        addText(player.x, player.y - 50, '목숨 +1', '#ff8fa3', now);
+      } else {
+        addText(player.x, player.y - 50, '목숨 가득!', '#ff8fa3', now);
+      }
+
+      addRing(player.x, player.y, 50, GOLD_COLOR, 400, now);
+      addParticles(player.x, player.y - 10, GOLD_COLOR, 18, 180);
+      addParticles(player.x, player.y - 10, '#ff8fa3', 8, 120);
+      updateHud();
+    }
+
+    // 슬라임 상자가 열리면 슬라임 동료가 튀어나온다
+    function openSlimeChest(chest, now) {
+      chest.opened = true;
+      chest.openedAt = now;
+      addParticles(chest.x, chest.y - 8, SLIME_COLOR, 18, 160);
+
+      if (allies.length < MAX_ALLIES) {
+        addAlly(chest.x, chest.y, now);
+        addText(chest.x, chest.y - 40, '슬라임 동료!', SLIME_COLOR, now);
+      } else {
+        // 동료가 가득 차 있으면 재화로 바꿔 준다
+        player.gold += GOLD_PER_LEVEL;
+        addText(chest.x, chest.y - 40, '동료 가득! +' + GOLD_PER_LEVEL + ' 재화', GOLD_COLOR, now);
+        updateHud();
+      }
+    }
+
+    function drawChest(chest, now) {
+      // 슬라임 상자는 초록빛, 목숨 상자는 금빛
+      let glow = GOLD_COLOR;
+      if (chest.type === 'slime') glow = SLIME_COLOR;
+
+      // 그림자는 바닥에 남는다
+      ctx.fillStyle = '#00000055';
+      ctx.beginPath();
+      ctx.ellipse(chest.x, chest.y + 7, 11, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(chest.x, chest.y - chest.height);
+
+      // 열린 상자는 점점 흐려진다
+      if (chest.opened) {
+        ctx.globalAlpha = Math.max(0, 1 - (now - chest.openedAt) / SLIME_CHEST_FADE_MS);
+      }
+
+      // 은은하게 반짝인다
+      ctx.shadowColor = glow;
+      ctx.shadowBlur = 10 + Math.sin(now / 120) * 4;
+
+      // 몸통
+      ctx.fillStyle = '#8b5a2b';
+      ctx.fillRect(-11, -6, 22, 12);
+
+      // 뚜껑: 열리면 뒤로 젖혀진다
+      ctx.fillStyle = '#a86c33';
+      ctx.beginPath();
+      if (chest.opened) {
+        ctx.moveTo(-11, -6);
+        ctx.lineTo(11, -6);
+        ctx.lineTo(9, -16);
+        ctx.lineTo(-9, -16);
+      } else {
+        ctx.moveTo(-11, -6);
+        ctx.quadraticCurveTo(0, -15, 11, -6);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // 금색 띠와 자물쇠 (슬라임 상자는 초록 보석)
+      ctx.fillStyle = GOLD_COLOR;
+      ctx.fillRect(-11, -7, 22, 2);
+      ctx.fillRect(-8, -6, 2, 12);
+      ctx.fillRect(6, -6, 2, 12);
+      ctx.fillStyle = glow;
+      ctx.fillRect(-2, -5, 4, 5);
+
+      ctx.strokeStyle = '#3b2410';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-11, -6, 22, 12);
+
+      ctx.restore();
+    }
+
+    function drawChests(now) {
+      for (const chest of chests) drawChest(chest, now);
+    }
+
+    // ===== 쫄병 그림: 보라 도깨비불 위에 떠 있는 해골 머리 =====
+    function drawMinion(m, now) {
+      const float = Math.sin(now / 150 + m.side) * 3;
+      const attacking = m.action === 'ATTACK';
+
+      // 공격 준비 중엔 덜덜 떨고, 깨물 땐 커진다
+      let shakeX = 0;
+      if (attacking && m.attackPhase === 'windup') shakeX = (Math.random() - 0.5) * 3;
+      let scale = 1;
+      if (attacking && m.attackPhase === 'strike') scale = 1.25;
+
+      ctx.fillStyle = '#00000055';
+      ctx.beginPath();
+      ctx.ellipse(m.x, m.y + 10, 8, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(m.x + shakeX, m.y - 4 + float);
+      ctx.scale(scale, scale);
+      if (now < m.hurtUntil) ctx.globalAlpha = 0.4;
+
+      // 도깨비불 꼬리
+      ctx.save();
+      ctx.shadowColor = MONSTER_FX_COLOR;
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = '#9b5cff99';
+      ctx.beginPath();
+      ctx.arc(0, 9, 4 + Math.sin(now / 70), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(Math.sin(now / 90) * 1.5, 14, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 머리와 턱
+      ctx.fillStyle = BONE_COLOR;
+      ctx.beginPath();
+      ctx.arc(0, 0, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(-5, 4, 10, 4);
+
+      // 눈 (공격 준비 중엔 빨갛게)
+      ctx.fillStyle = '#1a1020';
+      ctx.beginPath();
+      ctx.ellipse(-3, -1, 2.2, 2.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(3, -1, 2.2, 2.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#c9a3ff';
+      if (attacking && m.attackPhase === 'windup') ctx.fillStyle = '#ff4b5c';
+      ctx.beginPath();
+      ctx.arc(-3, -1, 0.9, 0, Math.PI * 2);
+      ctx.arc(3, -1, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 이빨
+      ctx.strokeStyle = '#1a1020';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(-4, 6);
+      ctx.lineTo(4, 6);
+      for (let x = -2; x <= 2; x += 2) {
+        ctx.moveTo(x, 4.5);
+        ctx.lineTo(x, 8);
+      }
+      ctx.stroke();
+
+      ctx.restore();
+
+      drawHpBar(m, m.y - 24);
+    }
+
+    function drawMinions(now) {
+      for (const m of minions) {
+        if (m.alive) drawMinion(m, now);
+      }
+    }
+
+    // ===== 슬라임 동료 그림 =====
+    function drawSlime(slime, now) {
+      // 상자에서 튀어나올 때, 박치기할 때, 걸을 때 통통 뛴다
+      let hop = 0;
+      const age = now - slime.bornAt;
+      if (age < SLIME_BORN_MS) {
+        hop = Math.sin(Math.PI * age / SLIME_BORN_MS) * 30;
+      } else if (now < slime.hopUntil) {
+        hop = Math.sin(Math.PI * (slime.hopUntil - now) / 250) * 10;
+      } else if (slime.moving) {
+        hop = Math.abs(Math.sin(now / 90)) * 4;
+      }
+
+      // 말랑말랑 늘었다 줄었다 한다
+      const squish = 1 + Math.sin(now / 200 + slime.index) * 0.06;
+
+      ctx.fillStyle = '#00000055';
+      ctx.beginPath();
+      ctx.ellipse(slime.x, slime.y + 7, 8, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(slime.x, slime.y - hop);
+      ctx.scale(squish, 2 - squish);
+
+      // 몸통
+      ctx.fillStyle = SLIME_COLOR + 'dd';
+      ctx.shadowColor = SLIME_COLOR;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.moveTo(-9, 6);
+      ctx.quadraticCurveTo(-10, -9, 0, -9);
+      ctx.quadraticCurveTo(10, -9, 9, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // 반짝이는 부분
+      ctx.fillStyle = '#ffffffaa';
+      ctx.beginPath();
+      ctx.ellipse(-4, -4, 2, 3, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 눈
+      ctx.fillStyle = '#1b3b25';
+      ctx.fillRect(-4, -2, 2, 3);
+      ctx.fillRect(2, -2, 2, 3);
+
+      ctx.restore();
+    }
+
+    function drawAllies(now) {
+      for (const slime of allies) drawSlime(slime, now);
+    }
+
+    // ===== 그리기 =====
+    function drawRoom() {
+      for (let row = 0; row < ROWS; row++) {
+        for (let col = 0; col < COLS; col++) {
+          const x = col * TILE_SIZE;
+          const y = row * TILE_SIZE;
+
+          if (room[row][col] === '#') {
+            ctx.fillStyle = WALL_COLOR;
+          } else {
+            ctx.fillStyle = FLOOR_COLOR;
+          }
+          ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+
+          ctx.strokeStyle = GRID_COLOR;
+          ctx.strokeRect(x, y, TILE_SIZE, TILE_SIZE);
+        }
+      }
+    }
+
+    // y는 체력바를 그릴 높이
+    function drawHpBar(thing, y) {
+      const width = thing.size + 10;
+      const x = thing.x - width / 2;
+
+      ctx.fillStyle = '#00000099';
+      ctx.fillRect(x, y, width, 5);
+      ctx.fillStyle = '#5ee07a';
+      ctx.fillRect(x, y, width * (thing.hp / thing.maxHp), 5);
+    }
+
+    // ===== 플레이어 그림: 큰 칼을 든 엘프 기사 =====
+    // 오른쪽을 본다고 생각하고 그린다. 머리는 위쪽, 발은 y = 22
+    function drawCape(now) {
+      const wave = Math.sin(now / 200) * 1.5;
+
+      ctx.fillStyle = CAPE_COLOR;
+      ctx.beginPath();
+      ctx.moveTo(-6, -9);
+      ctx.lineTo(4, -9);
+      ctx.lineTo(-2, 20);
+      ctx.lineTo(-10 + wave, 22);
+      ctx.lineTo(-14 + wave, 14);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 등 뒤로 길게 흘러내리는 은발
+    function drawKnightHairBack(now) {
+      const wave = Math.sin(now / 250) * 1;
+
+      ctx.fillStyle = SILVER_SHADE;
+      ctx.beginPath();
+      ctx.moveTo(-7, -26);
+      ctx.quadraticCurveTo(-15, -12, -13 + wave, 10);
+      ctx.lineTo(-6, 4);
+      ctx.lineTo(4, -12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = SILVER_HAIR;
+      ctx.beginPath();
+      ctx.moveTo(-5, -27);
+      ctx.quadraticCurveTo(-12, -14, -10 + wave, 6);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(4, -14);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function drawLegs(now) {
+      // 걸을 때 다리를 번갈아 움직인다
+      let step = 0;
+      if (player.moving) step = Math.sin(now / 80) * 2.5;
+
+      ctx.fillStyle = ARMOR_DARK;
+      ctx.fillRect(-5 + step, 8, 4, 13);
+      ctx.fillRect(1 - step, 8, 4, 13);
+
+      // 무릎 장식
+      ctx.fillStyle = GOLD_COLOR;
+      ctx.fillRect(-5 + step, 13, 4, 1.5);
+      ctx.fillRect(1 - step, 13, 4, 1.5);
+    }
+
+    function drawBody() {
+      // 몸통 갑옷
+      ctx.fillStyle = ARMOR_BLUE;
+      ctx.beginPath();
+      ctx.moveTo(-7, -10);
+      ctx.lineTo(7, -10);
+      ctx.lineTo(6, 9);
+      ctx.lineTo(-6, 9);
+      ctx.closePath();
+      ctx.fill();
+
+      // 금색 테두리
+      ctx.strokeStyle = GOLD_COLOR;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-5, -8);
+      ctx.quadraticCurveTo(0, -3, 5, -8);
+      ctx.moveTo(0, -4);
+      ctx.lineTo(0, 3);
+      ctx.stroke();
+
+      // 허리띠와 버클
+      ctx.fillStyle = '#1a1f3d';
+      ctx.fillRect(-6, 3, 12, 3);
+      ctx.fillStyle = GOLD_COLOR;
+      ctx.fillRect(-1.5, 3, 3, 3);
+
+      // 뒤쪽 팔
+      ctx.fillStyle = ARMOR_DARK;
+      ctx.fillRect(-9, -7, 3, 11);
+    }
+
+    function drawKnightHead() {
+      // 뾰족한 귀
+      ctx.fillStyle = SKIN_COLOR;
+      ctx.beginPath();
+      ctx.moveTo(4, -19);
+      ctx.lineTo(13, -24);
+      ctx.lineTo(5, -15);
+      ctx.fill();
+
+      // 얼굴
+      ctx.beginPath();
+      ctx.arc(0, -18, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 하늘색 눈
+      ctx.fillStyle = EYE_COLOR;
+      ctx.fillRect(1.5, -19, 2.5, 3);
+      ctx.fillStyle = '#2a3550';
+      ctx.fillRect(3, -18.5, 1, 2);
+
+      // 앞머리
+      ctx.fillStyle = SILVER_HAIR;
+      ctx.beginPath();
+      ctx.arc(-1, -20, 8.5, Math.PI * 0.95, Math.PI * 2.05);
+      ctx.lineTo(4, -21);
+      ctx.lineTo(-2, -19);
+      ctx.closePath();
+      ctx.fill();
+
+      // 금색 머리띠
+      ctx.strokeStyle = GOLD_COLOR;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, -18, 7.5, Math.PI * 1.2, Math.PI * 1.8);
+      ctx.stroke();
+    }
+
+    // 칼 각도: 0이면 앞, 음수면 위쪽
+    function getPlayerSwordAngle(now) {
+      if (player.windingUp) {
+        // 머리 뒤로 치켜든다
+        const t = Math.min((now - player.windupStart) / PLAYER_WINDUP_MS, 1);
+        return -1.2 - 1.4 * t;
+      }
+      if (now < player.swingUntil) {
+        // 크게 휘두른다
+        const t = 1 - (player.swingUntil - now) / PLAYER_SWING_MS;
+        return -2.6 + 3.6 * t;
+      }
+      return -1.2;
+    }
+
+    function drawBigSword(now) {
+      const angle = getPlayerSwordAngle(now);
+
+      // 휘두를 때 칼날이 지나간 자리를 남긴다
+      if (now < player.swingUntil) {
+        ctx.save();
+        ctx.strokeStyle = PLAYER_FX_COLOR + 'aa';
+        ctx.shadowColor = PLAYER_FX_COLOR;
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.arc(8, -2, 42, -2.6, angle);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.translate(8, -2);
+      ctx.rotate(angle);
+
+      // 손잡이
+      ctx.fillStyle = '#3b2a1e';
+      ctx.fillRect(-7, -1.5, 9, 3);
+      ctx.fillStyle = GOLD_COLOR;
+      ctx.fillRect(-9, -2, 2.5, 4);
+
+      // 가드
+      ctx.fillRect(2, -6, 3, 12);
+
+      // 길고 넓은 칼날
+      ctx.fillStyle = '#d5dbe6';
+      ctx.beginPath();
+      ctx.moveTo(5, -3);
+      ctx.lineTo(40, -2.5);
+      ctx.lineTo(45, 0);
+      ctx.lineTo(40, 2.5);
+      ctx.lineTo(5, 3);
+      ctx.closePath();
+      ctx.fill();
+
+      // 가운데 홈
+      ctx.strokeStyle = '#8f9ab0';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(7, 0);
+      ctx.lineTo(36, 0);
+      ctx.stroke();
+
+      ctx.restore();
+
+      // 칼 쥔 팔과 어깨 갑옷
+      ctx.fillStyle = ARMOR_BLUE;
+      ctx.beginPath();
+      ctx.ellipse(5, -8, 5, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = GOLD_COLOR;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = ARMOR_DARK;
+      ctx.beginPath();
+      ctx.arc(8, -2, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawKnight(now) {
+      // 걸을 때 살짝 들썩인다
+      let bob = 0;
+      if (player.moving) bob = Math.abs(Math.sin(now / 80)) * -1.5;
+
+      ctx.save();
+      ctx.translate(player.x, player.y);
+
+      // 그림자는 들썩이지 않는다
+      ctx.fillStyle = '#00000066';
+      ctx.beginPath();
+      ctx.ellipse(0, 23, 13, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.translate(0, bob);
+      ctx.scale(player.facing * PLAYER_DRAW_SCALE, PLAYER_DRAW_SCALE);
+
+      // 맞으면 깜빡인다
+      if (now < player.hurtUntil) ctx.globalAlpha = 0.4;
+
+      // 부활 직후 무적 시간에는 깜빡깜빡한다
+      if (now < player.invincibleUntil && Math.floor(now / 100) % 2 === 0) ctx.globalAlpha = 0.35;
+
+      drawCape(now);
+      drawKnightHairBack(now);
+      drawLegs(now);
+      drawBody();
+      drawKnightHead();
+      drawBigSword(now);
+
+      ctx.restore();
+    }
+
+    function drawPlayer(now) {
+      drawKnight(now);
+      drawHpBar(player, player.y - 30 * PLAYER_DRAW_SCALE - 10);
+    }
+
+    // ===== 몬스터 그림: 보라 불꽃과 칼을 든 해골 =====
+    // 그림은 몬스터 중심을 (0, 0)으로 두고 그린다. 머리는 위쪽, 발은 y = 24
+    function drawShadow() {
+      ctx.fillStyle = '#00000066';
+      ctx.beginPath();
+      ctx.ellipse(0, 25, 18, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawSmallSkull(x, y, r) {
+      ctx.fillStyle = BONE_COLOR;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#1a1020';
+      ctx.beginPath();
+      ctx.arc(x - r * 0.4, y - r * 0.1, r * 0.28, 0, Math.PI * 2);
+      ctx.arc(x + r * 0.4, y - r * 0.1, r * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawRobe() {
+      ctx.fillStyle = ROBE_COLOR;
+      ctx.beginPath();
+      ctx.moveTo(-12, -8);
+      ctx.lineTo(12, -8);
+      ctx.lineTo(17, 24);
+      ctx.lineTo(-17, 24);
+      ctx.closePath();
+      ctx.fill();
+
+      // 가운데 은색 장식 줄
+      ctx.strokeStyle = TRIM_COLOR;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(0, 24);
+      ctx.stroke();
+
+      // 어깨 갑옷
+      ctx.fillStyle = ARMOR_COLOR;
+      ctx.beginPath();
+      ctx.ellipse(-12, -7, 7, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(12, -7, 7, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 해골 장식들
+      drawSmallSkull(0, 5, 4);
+      drawSmallSkull(0, 16, 3.5);
+      drawSmallSkull(-12, -8, 2.5);
+      drawSmallSkull(12, -8, 2.5);
+    }
+
+    // 뒤로 길게 늘어진 흰 머리
+    function drawHairBack() {
+      ctx.fillStyle = HAIR_COLOR;
+      ctx.beginPath();
+      ctx.moveTo(-11, -26);
+      ctx.quadraticCurveTo(-17, -10, -14, 3);
+      ctx.lineTo(-8, -3);
+      ctx.lineTo(8, -3);
+      ctx.lineTo(14, 3);
+      ctx.quadraticCurveTo(17, -10, 11, -26);
+      ctx.quadraticCurveTo(0, -36, -11, -26);
+      ctx.fill();
+    }
+
+    function drawSkull() {
+      // 뾰족한 귀
+      ctx.fillStyle = BONE_COLOR;
+      ctx.beginPath();
+      ctx.moveTo(-9, -22);
+      ctx.lineTo(-19, -27);
+      ctx.lineTo(-9, -17);
+      ctx.moveTo(9, -22);
+      ctx.lineTo(19, -27);
+      ctx.lineTo(9, -17);
+      ctx.fill();
+
+      // 머리와 턱
+      ctx.beginPath();
+      ctx.arc(0, -21, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(-6, -15, 12, 5);
+
+      // 눈구멍과 보라 눈빛
+      ctx.fillStyle = '#1a1020';
+      ctx.beginPath();
+      ctx.ellipse(-3.5, -22, 2.6, 3, 0, 0, Math.PI * 2);
+      ctx.ellipse(3.5, -22, 2.6, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // 분노한 보스는 눈빛이 빨개진다
+      ctx.fillStyle = '#c9a3ff';
+      if (monster.enraged) ctx.fillStyle = '#ff4b5c';
+      ctx.beginPath();
+      ctx.arc(-3.5, -22, 1, 0, Math.PI * 2);
+      ctx.arc(3.5, -22, 1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 코
+      ctx.fillStyle = '#1a1020';
+      ctx.beginPath();
+      ctx.moveTo(0, -19);
+      ctx.lineTo(-1.5, -16.5);
+      ctx.lineTo(1.5, -16.5);
+      ctx.fill();
+
+      // 이빨
+      ctx.strokeStyle = '#1a1020';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(-5, -12.5);
+      ctx.lineTo(5, -12.5);
+      for (let x = -3; x <= 3; x += 2) {
+        ctx.moveTo(x, -14.5);
+        ctx.lineTo(x, -10.5);
+      }
+      ctx.stroke();
+
+      // 앞머리
+      ctx.fillStyle = HAIR_COLOR;
+      ctx.beginPath();
+      ctx.arc(0, -23, 10, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.fill();
+    }
+
+    // 물방울 모양 불꽃 하나
+    function drawFlame(x, y, size, sway, color) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x + sway, y - size * 2);
+      ctx.quadraticCurveTo(x + size, y - size * 0.5, x + size * 0.7, y);
+      ctx.arc(x, y, size * 0.7, 0, Math.PI);
+      ctx.quadraticCurveTo(x - size, y - size * 0.5, x + sway, y - size * 2);
+      ctx.fill();
+    }
+
+    function drawFlameHand(now) {
+      // 팔과 손
+      ctx.strokeStyle = ROBE_COLOR;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(-11, -4);
+      ctx.lineTo(-18, 3);
+      ctx.stroke();
+      ctx.fillStyle = BONE_COLOR;
+      ctx.beginPath();
+      ctx.arc(-18, 4, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 공격 준비 중이면 불꽃이 커진다
+      let boost = 1;
+      if (monster.action === 'ATTACK' && monster.attackPhase === 'windup') boost = 1.4;
+      if (monster.enraged) boost *= 1.3;
+
+      const sway = Math.sin(now / 80) * 1.5;
+      const pulse = Math.sin(now / 60) * 0.6;
+
+      ctx.save();
+      ctx.shadowColor = '#9b5cff';
+      ctx.shadowBlur = 14;
+      drawFlame(-18, 0, (7 + pulse) * boost, sway, FLAME_COLORS[0]);
+      drawFlame(-18, 0, (5 + pulse) * boost, sway * 0.7, FLAME_COLORS[1]);
+      drawFlame(-18, 0, (3 + pulse) * boost, sway * 0.4, FLAME_COLORS[2]);
+      ctx.restore();
+    }
+
+    // 칼 각도: 0이면 앞, 음수면 위쪽
+    function getSwordAngle(now) {
+      if (monster.action !== 'ATTACK') return -0.5;
+
+      const time = now - monster.attackStart;
+      if (monster.attackPhase === 'windup') {
+        // 뒤로 치켜든다
+        return -0.5 - 1.6 * Math.min(time / monster.windupMs, 1);
+      }
+      if (monster.attackPhase === 'strike') {
+        // 앞으로 내려친다
+        return -2.1 + 3.2 * Math.min((time - monster.windupMs) / ATTACK_STRIKE_MS, 1);
+      }
+      return 1.1;
+    }
+
+    function drawSwordHand(now) {
+      // 팔
+      ctx.strokeStyle = ROBE_COLOR;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(11, -4);
+      ctx.lineTo(17, 2);
+      ctx.stroke();
+
+      ctx.save();
+      ctx.translate(17, 2);
+      ctx.rotate(getSwordAngle(now));
+
+      // 손잡이, 가드, 칼날
+      ctx.fillStyle = '#5a3b22';
+      ctx.fillRect(-5, -1.5, 6, 3);
+      ctx.fillStyle = '#b9a46a';
+      ctx.fillRect(0, -5, 2.5, 10);
+      ctx.fillStyle = '#cfd6e0';
+      ctx.beginPath();
+      ctx.moveTo(2.5, -2);
+      ctx.lineTo(28, -1.5);
+      ctx.lineTo(32, 0);
+      ctx.lineTo(28, 1.5);
+      ctx.lineTo(2.5, 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff99';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(4, 0);
+      ctx.lineTo(28, 0);
+      ctx.stroke();
+
+      ctx.restore();
+
+      // 손은 칼 위에 그린다
+      ctx.fillStyle = BONE_COLOR;
+      ctx.beginPath();
+      ctx.arc(17, 2, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 보스 발밑에서 일렁이는 기운 (분노하면 붉어진다)
+    function drawBossAura(now) {
+      const pulse = Math.sin(now / 150) * 3;
+
+      ctx.save();
+      ctx.fillStyle = monster.enraged ? '#ff4b5c33' : '#9b5cff33';
+      ctx.shadowColor = monster.enraged ? '#ff4b5c' : '#9b5cff';
+      ctx.shadowBlur = 20;
+      ctx.beginPath();
+      ctx.ellipse(0, 20, 26 + pulse, 9 + pulse / 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 보스만 쓰는 뼈 왕관
+    function drawBoneCrown() {
+      ctx.fillStyle = '#4a3a5c';
+      ctx.fillRect(-9, -31, 18, 4);
+
+      ctx.fillStyle = BONE_COLOR;
+      ctx.beginPath();
+      for (let i = 0; i < 5; i++) {
+        const x = -8 + i * 4;
+        const height = i === 2 ? 9 : 6;   // 가운데 가시가 가장 높다
+        ctx.moveTo(x - 2, -31);
+        ctx.lineTo(x, -31 - height);
+        ctx.lineTo(x + 2, -31);
+      }
+      ctx.fill();
+
+      // 가운데 보라 보석
+      ctx.fillStyle = '#b06bff';
+      ctx.beginPath();
+      ctx.arc(0, -29, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawSkeleton(now) {
+      // 칼 든 손이 플레이어 쪽을 보게 좌우를 뒤집는다
+      let facing = 1;
+      if (player.x < monster.x) facing = -1;
+
+      // 쫓아올 때 살짝 들썩인다
+      let bob = 0;
+      if (monster.action === 'CHASE') bob = Math.sin(now / 90) * 2;
+
+      ctx.save();
+      ctx.translate(monster.x, monster.y + bob);
+      ctx.scale(facing * monster.drawScale, monster.drawScale);
+
+      // 맞으면 깜빡이고, 피할 땐 흐려진다
+      if (now < monster.hurtUntil) ctx.globalAlpha = 0.4;
+      if (monster.action === 'DODGE') ctx.globalAlpha = 0.6;
+
+      if (monster.isBoss) drawBossAura(now);
+      drawShadow();
+      drawHairBack();
+      drawRobe();
+      drawFlameHand(now);
+      drawSkull();
+      if (monster.isBoss) drawBoneCrown();
+      drawSwordHand(now);
+
+      ctx.restore();
+    }
+
+    function drawMonster(now) {
+      if (!monster.alive) return;
+
+      const top = monster.y - 40 * monster.drawScale;
+
+      drawSkeleton(now);
+      drawHpBar(monster, top - 10);
+
+      // 지금 행동을 머리 위에 띄워서 FSM이 잘 도는지 볼 수 있게 한다
+      let label = monster.action;
+      if (monster.isBoss) label = 'BOSS · ' + monster.action;
+
+      ctx.fillStyle = monster.isBoss ? '#ff8fd0' : '#ffffff';
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, monster.x, top - 16);
+    }
+
+    function drawClear() {
+      ctx.fillStyle = '#000000aa';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.textAlign = 'center';
+
+      ctx.fillStyle = GOLD_COLOR;
+      ctx.font = 'bold 40px system-ui, sans-serif';
+      ctx.fillText('던전 클리어!', canvas.width / 2, canvas.height / 2 - 10);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '18px system-ui, sans-serif';
+      ctx.fillText('걸린 시간 ' + clearSeconds + '초 · 남은 목숨 ' + '♥'.repeat(player.lives),
+        canvas.width / 2, canvas.height / 2 + 28);
+      ctx.fillText('R 키로 다시 시작', canvas.width / 2, canvas.height / 2 + 56);
+    }
+
+    // 게임이 진행 중인지 (쓰러지거나 클리어하면 멈춘다)
+    function isPlaying() {
+      return !gameOver && !gameCleared;
+    }
+
+    function drawGameOver() {
+      ctx.fillStyle = '#000000aa';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 36px system-ui, sans-serif';
+      ctx.fillText('쓰러졌다', canvas.width / 2, canvas.height / 2);
+      ctx.font = '18px system-ui, sans-serif';
+      ctx.fillText('R 키로 다시 시작', canvas.width / 2, canvas.height / 2 + 36);
+    }
+
+    function draw(now) {
+      ctx.save();
+
+      // 맞거나 때리면 화면이 살짝 흔들린다
+      if (now < shakeUntil) {
+        ctx.translate((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6);
+      }
+
+      drawRoom();
+      drawGroundEffects(now);
+      drawChests(now);
+      drawMinions(now);
+      drawMonster(now);
+      drawAllies(now);
+      drawPlayer(now);
+      drawEffects(now);
+      ctx.restore();
+
+      if (gameOver) drawGameOver();
+      if (gameCleared) drawClear();
+    }
+
+    // ===== 화면 위 정보 =====
+    const livesText = document.getElementById('lives-text');
+    const hpText = document.getElementById('hp-text');
+    const powerText = document.getElementById('power-text');
+    const allyText = document.getElementById('ally-text');
+    const goldText = document.getElementById('gold-text');
+    const levelText = document.getElementById('level-text');
+    const buyPowerButton = document.getElementById('buy-power');
+    const buyHpButton = document.getElementById('buy-hp');
+
+    function updateHud() {
+      livesText.textContent = '♥'.repeat(player.lives);
+      hpText.textContent = player.hp + ' / ' + player.maxHp;
+      powerText.textContent = player.power;
+      goldText.textContent = player.gold;
+      allyText.textContent = allies.length + ' / ' + MAX_ALLIES;
+      let levelLabel = monster.level + ' / ' + MAX_LEVEL;
+      if (monster.isBoss) levelLabel += ' (보스)';
+      levelText.textContent = levelLabel;
+
+      buyPowerButton.textContent = '[1] 공격력 +' + POWER_UP + ' (재화 ' + UPGRADE_COST + ')';
+      buyHpButton.textContent = '[2] 최대 체력 +' + HP_UP + ' (재화 ' + UPGRADE_COST + ')';
+      buyPowerButton.disabled = player.gold < UPGRADE_COST;
+      buyHpButton.disabled = player.gold < UPGRADE_COST;
+    }
+
+    // ===== 입력 =====
+    // 공격 키는 표시만 해 두고, 실제 공격은 게임 루프에서 시작한다.
+    // 루프와 같은 시계(now)를 써야 준비 시간이 음수가 되지 않는다
+    let attackPressed = false;
+
+    document.addEventListener('keydown', function (event) {
+      keys[event.code] = true;
+
+      if (event.code === 'Space') {
+        event.preventDefault();
+        if (isPlaying() && !event.repeat) attackPressed = true;
+      }
+      if (event.code === 'Digit1' && isPlaying()) buyPower();
+      if (event.code === 'Digit2' && isPlaying()) buyMaxHp();
+      if (event.code === 'KeyR' && !isPlaying()) startGame();
+    });
+
+    document.addEventListener('keyup', function (event) {
+      keys[event.code] = false;
+    });
+
+    // 창 밖을 눌렀다 오면 키가 눌린 채로 남지 않게 한다
+    window.addEventListener('blur', function () {
+      for (const code in keys) keys[code] = false;
+    });
+
+    buyPowerButton.addEventListener('click', buyPower);
+    buyHpButton.addEventListener('click', buyMaxHp);
+
+    // ===== 게임 루프 =====
+    let lastTime = performance.now();
+
+    function gameLoop(now) {
+      // 탭을 잠깐 떠났다 와도 한 번에 너무 많이 움직이지 않게 막는다
+      // 첫 프레임에서 음수가 나오지 않게 0보다 작으면 0으로 둔다
+      const dt = Math.max(0, Math.min((now - lastTime) / 1000, 0.05));
+      lastTime = now;
+
+      if (attackPressed) {
+        attackPressed = false;
+        if (isPlaying()) tryPlayerAttack(now);
+      }
+
+      if (isPlaying()) {
+        movePlayer(dt);
+        updatePlayerAttack(now);
+        updateMonster(dt, now);
+        updateMinions(dt, now);
+        updateAllies(dt, now);
+        updateChests(dt, now);
+      }
+
+      updateEffects(dt, now);
+      draw(now);
+      requestAnimationFrame(gameLoop);
+    }
+
+    startGame();
+    requestAnimationFrame(gameLoop);
+  </script>
+</body>
+</html>
