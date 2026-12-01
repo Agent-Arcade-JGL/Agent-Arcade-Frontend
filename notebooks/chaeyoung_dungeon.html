@@ -140,12 +140,12 @@
     const GUARD_LEASH = 4.5 * TILE_SIZE;  // 몬스터와 이보다 멀어지면 자리로 돌아간다
 
     // 내 동료 슬라임 (쫄병을 잡으면 나오는 상자에서 튀어나온다)
-    const MAX_ALLIES = 4;
+    const MAX_ALLIES = 2;                       // 슬라임 동료는 최대 2마리
     const SLIME_SIZE = 16;
     const SLIME_SPEED = 170;
-    const SLIME_DAMAGE = 4;
+    const SLIME_DAMAGE = MINION_DAMAGE;         // 쫄병과 같은 힘
     const SLIME_ATTACK_RANGE = 0.8 * TILE_SIZE;
-    const SLIME_COOLDOWN_MS = 1000;
+    const SLIME_COOLDOWN_MS = MINION_COOLDOWN_MS; // 쫄병과 같은 공격 속도
     const SLIME_DETECT_RANGE = 5 * TILE_SIZE;  // 내 주변 이 안에 있는 적만 노린다
     const SLIME_BORN_MS = 450;                 // 상자에서 튀어나오는 시간
     const SLIME_CHEST_FADE_MS = 600;           // 열린 상자가 사라지는 시간
@@ -155,8 +155,6 @@
     const ALLY_SPOTS = [
       { x: -30, y: 16 },
       { x: 30, y: 16 },
-      { x: -18, y: 34 },
-      { x: 18, y: 34 },
     ];
     const KEEP_DISTANCE = 1.5 * TILE_SIZE; // 이보다 가까우면 뒤로 물러난다
     const DODGE_SPEED = 320;
