@@ -160,17 +160,41 @@
       background: #263747;
       box-shadow: inset 0 0 0 2px #e0be70, inset 0 0 12px #8fb8da77;
     }
-    /* 시작 방의 입구에 화살표를 표시하고 슬라임 흔적을 숨긴다. */
-    .starting-room .exit-gate {
-      display: grid;
-      place-items: center;
-      color: #ffe6a3;
-      font: bold clamp(14px, 3vw, 28px) monospace;
-      border-radius: 45% 45% 0 0;
+    /* 시작 방은 이끼 없는 회색 석재로 통일한다. */
+    #dungeon.starting-room { width: min(100%, 520px); }
+    .starting-room .tile {
+      background: #575963;
+      box-shadow: inset 0 0 0 1px #444650;
     }
-    .starting-room .exit-gate::after { content: "➜"; }
-    .starting-room .slime-trace::after,
-    .starting-room .slime-trace::before { display: none; }
+    .starting-room .tile:nth-child(3n) { background: #5c5e68; }
+    .starting-room .tile.wall {
+      background: linear-gradient(#848692 10%, #61636e 10% 75%, #40424c 75%);
+      box-shadow: inset 0 0 0 1px #30313a;
+    }
+    .starting-room .tile.approach {
+      background: #83838a;
+      box-shadow: inset 0 0 0 1px #555661, inset 0 -4px #686973;
+    }
+    .starting-room .tile.exit-gate {
+      background: #171f21;
+      border-radius: 45% 45% 0 0;
+      box-shadow: inset 0 0 0 2px #333440, inset 0 0 0 5px #999aa5;
+    }
+    .starting-room .exit-gate::after {
+      content: "";
+      position: absolute;
+      inset: 70% 12% 0;
+      background: linear-gradient(#484951 50%, #82838c 50%);
+    }
+    .starting-room .torch::before {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      inset: 20% 35% 15%;
+      background: linear-gradient(#ff973c 30%, #ffe287 30% 55%, #302d28 55%);
+      clip-path: polygon(50% 0, 100% 35%, 100% 55%, 68% 55%, 68% 100%, 32% 100%, 32% 55%, 0 55%, 0 35%);
+    }
+
     /* 두 번째 방은 장식 없는 기본 돌바닥으로 표시한다. */
     .plain-room .tile:not(.wall):not(.exit-gate) { background: #555862; }
     .plain-room .tile:nth-child(3n):not(.wall):not(.exit-gate) { background: #5b5e68; }
@@ -264,47 +288,58 @@
       return dungeon;
     }
 
-    // 가로 15칸, 세로 11칸짜리 던전을 생성한다.
+    const startingRoom = createDungeon(13, 9);
     const firstRoom = createDungeon(15, 11);
     let dungeon = firstRoom;
-    const gateX = dungeon[0].length - 1;
-    const gateY = Math.floor(dungeon.length / 2);
+    let columns = dungeon[0].length;
+    let rows = dungeon.length;
+    let gateX = columns - 1;
+    let gateY = Math.floor(rows / 2);
     let gateTile;
-
     const room = document.getElementById("dungeon");
-
-    // 화면 크기가 달라져도 타일이 정사각형이 되도록 격자 비율을 맞춘다.
-    room.style.aspectRatio = `${dungeon[0].length} / ${dungeon.length}`;
-    room.style.gridTemplateColumns = `repeat(${dungeon[0].length}, minmax(0, 1fr))`;
-    room.style.gridTemplateRows = `repeat(${dungeon.length}, minmax(0, 1fr))`;
-
     const slimeTraces = new Set(["2,1", "13,2", "1,8", "12,9"]);
-    // 벽은 이끼로 꾸미고, 안쪽에는 바닥 타일만 배치한다.
-    dungeon.forEach((row, y) => {
-      row.forEach((cell, x) => {
-        const position = `${x},${y}`;
-        const tile = document.createElement("div");
-        tile.className = "tile";
-        if (cell === "#") {
+
+    // 방 크기에 맞춰 격자, 입구 좌표와 캐릭터 크기를 함께 변경한다.
+    function renderRoom(map) {
+      dungeon = map;
+      columns = map[0].length;
+      rows = map.length;
+      gateX = columns - 1;
+      gateY = Math.floor(rows / 2);
+      const atEntrance = map === startingRoom;
+      if (atEntrance) map[gateY][gateX] = ".";
+      room.classList.toggle("starting-room", atEntrance);
+      room.style.aspectRatio = `${columns} / ${rows}`;
+      room.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+      room.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+      player.style.height = walkCanvas.style.height = `${playerHeight / rows * 100}%`;
+      walkCanvas.style.width = `${playerHeight / columns * 100}%`;
+
+      room.querySelectorAll(".tile").forEach(tile => tile.remove());
+      const tiles = [];
+      map.forEach((row, y) => {
+        row.forEach((cell, x) => {
+          const tile = document.createElement("div");
+          tile.className = "tile";
           if (x === gateX && y === gateY) {
             tile.classList.add("exit-gate");
             gateTile = tile;
-          } else {
+          } else if (cell === "#") {
             tile.classList.add("wall");
-            if ((x + y * 2) % 4 === 0) tile.classList.add("moss");
+            if (atEntrance) {
+              if (x === gateX && Math.abs(y - gateY) === 1) tile.classList.add("torch");
+            } else if ((x + y * 2) % 4 === 0) tile.classList.add("moss");
+          } else if (atEntrance) {
+            if (y === gateY && x >= Math.floor(columns / 2)) tile.classList.add("approach");
+          } else if (slimeTraces.has(`${x},${y}`)) {
+            tile.classList.add("slime-trace");
           }
-        } else if (slimeTraces.has(position)) {
-          tile.classList.add("slime-trace");
-        }
-        room.append(tile);
+          tiles.push(tile);
+        });
       });
-    });
+      room.prepend(...tiles);
+    }
 
-    const columns = dungeon[0].length;
-    const rows = dungeon.length;
-    // 시작 방의 오른쪽 중앙을 통과할 수 있는 바닥으로 만든다.
-    const startingRoom = createDungeon(columns, rows);
-    startingRoom[gateY][gateX] = ".";
     const secondRoom = createDungeon(columns, rows);
     // 새 방의 양쪽 통로를 기존 철창과 같은 행에 배치한다.
     secondRoom[gateY][0] = ".";
@@ -578,24 +613,20 @@
 
     // 전투 정보를 숨기고 방 중앙에서 입구를 바라보며 시작한다.
     function startAtEntrance() {
-      dungeon = startingRoom;
-      room.classList.add("starting-room");
-      gateTile.classList.add("open");
+      renderRoom(startingRoom);
       stats.style.display = "none";
       stageTitle.textContent = "스테이지 0 · 던전 입구";
-      stageGuide.textContent = "오른쪽 화살표가 있는 입구로 걸어가면 스테이지 1이 시작됩니다.";
-      room.setAttribute("aria-label", "스테이지 0. 오른쪽 중앙에 던전 입구가 있습니다.");
+      stageGuide.textContent = "돌길을 따라 오른쪽 아치로 들어가면 스테이지 1이 시작됩니다.";
+      room.setAttribute("aria-label", "스테이지 0. 13×9 석조 홀 오른쪽 중앙에 던전 입구가 있습니다.");
       playerPosition.x = columns / 2;
       playerPosition.y = gateY + 0.5;
       showFacing("right");
       placePlayer();
     }
 
-    // 스테이지 1의 철창과 전투 화면을 복원하고 슬라임을 배치한다.
+    // 스테이지 1의 전투 화면을 복원하고 슬라임을 배치한다.
     function enterDungeon() {
-      dungeon = firstRoom;
-      room.classList.remove("starting-room");
-      gateTile.classList.remove("open");
+      renderRoom(firstRoom);
       stats.style.display = "";
       stageTitle.textContent = document.title = firstRoomTitle;
       stageGuide.textContent = firstRoomGuide;
