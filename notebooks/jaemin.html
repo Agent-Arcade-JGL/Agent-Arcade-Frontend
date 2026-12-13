@@ -243,6 +243,39 @@
       pointer-events: none;
       content: "";
     }
+
+    /* 시작 방 상단에만 무기 선택대를 표시한다. */
+    .weapon-rack { display: none; }
+    .starting-room .weapon-rack {
+      position: absolute;
+      inset: 12% 20% auto;
+      height: 20%;
+      display: flex;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+    .weapon-rack button {
+      pointer-events: auto;
+      cursor: pointer;
+      width: 24%;
+      padding: 0;
+      display: grid;
+      grid-template-rows: 65% 35%;
+      place-items: center;
+      color: #e5e8ef;
+      background: #30333e;
+      border: 2px solid #9295a0;
+      border-radius: 5px;
+      box-shadow: 0 3px #242630, inset 0 0 0 2px #444958;
+      font: bold clamp(10px, 2.6vw, 14px) sans-serif;
+    }
+    .weapon-rack svg { height: 95%; width: 100%; }
+    .weapon-rack button:hover, .weapon-rack button:focus-visible { border-color: white; }
+    .weapon-rack button[aria-pressed="true"] {
+      border-color: #ffd77e;
+      color: #ffe19d;
+      background: #544331;
+    }
   </style>
 </head>
 <body>
@@ -250,6 +283,7 @@
     <h1 id="stage-title">스테이지 1 · 슬라임 서식지</h1>
     <p class="dungeon-controls"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 또는 방향키로 이동 · 던전 안에서 마우스 왼쪽 클릭으로 조준 공격</p>
     <div class="dungeon-stats">
+      <span>장착 무기 <strong id="equipped-weapon"></strong></span>
       <span>남은 몬스터 <strong id="enemy-count"></strong></span>
       <span>최소 공격 간격 <strong id="attack-interval"></strong></span>
       <span><span id="play-time-label">플레이 시간</span> <strong id="play-time">00:00</strong></span>
@@ -257,7 +291,37 @@
       <span>골드 <strong id="gold">0</strong></span>
       <span>공격 단계 <strong id="attack-tier">1</strong> · 데미지 <strong id="attack-damage">1</strong></span>
     </div>
-    <div id="dungeon" role="region" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 붉은 깃털 기사 맞은편에 근접 슬라임과 원거리 슬라임이 있다."></div>
+    <div id="dungeon" role="region" aria-label="이끼 낀 돌벽이 둘러싼 15×11 슬라임 서식지. 붉은 깃털 기사 맞은편에 근접 슬라임과 원거리 슬라임이 있다.">
+      <div class="weapon-rack" role="group" aria-label="무기 선택">
+        <button type="button" data-weapon="칼" aria-pressed="false">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path fill="#daeaff" d="M9 20 24 5 29 4 28 9 13 24Z"/>
+            <path fill="#86a7cb" d="M11 22 29 4 28 9 13 24Z"/>
+            <path stroke="#bf8052" stroke-width="4" d="M11 22 5 28"/>
+            <path stroke="#ffd373" stroke-width="3" d="M6 17 16 27"/>
+          </svg>
+          1 칼
+        </button>
+        <button type="button" data-weapon="창" aria-pressed="false">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path stroke="#d69b61" stroke-width="3" d="M4 29 22 11"/>
+            <path fill="#d8f5ff" d="M17 13 21 6 30 2 26 11 19 15Z"/>
+            <path fill="#7fa3bd" d="M17 15 30 2 26 11 19 15Z"/>
+            <path fill="#ef7058" d="M17 13 20 16 12 17 9 14Z"/>
+          </svg>
+          2 창
+        </button>
+        <button type="button" data-weapon="활" aria-pressed="false">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path stroke="#d9dbea" d="M5 5 27 27"/>
+            <path fill="none" stroke="#e8af69" stroke-width="3" d="M4 5 Q27 5 27 28"/>
+            <path stroke="#ffe4a6" stroke-width="2" d="M5 27 26 6"/>
+            <path fill="#d8f5ff" d="M20 5 28 4 27 12Z"/>
+          </svg>
+          3 활
+        </button>
+      </div>
+    </div>
     <p class="stage-guide" id="stage-guide">누적 경험치 5마다 공격이 강화됩니다. 슬라임을 모두 처치해 열쇠를 얻고 오른쪽 철창을 여세요.</p>
     <p id="stage-status" role="status"></p>
   </main>
@@ -611,12 +675,36 @@
     // 시작 방에서 이동해도 스테이지 1의 원래 시작 좌표를 유지한다.
     const firstRoomSpawn = { ...playerPosition };
 
+    // 입장 전까지는 선택을 바꿀 수 있고, 입장 후에는 장착 상태를 유지한다.
+    const weaponButtons = [...room.querySelectorAll("[data-weapon]")];
+    const equippedWeapon = document.getElementById("equipped-weapon");
+    let selectedWeapon = null;
+
+    function selectWeapon(button) {
+      if (dungeon !== startingRoom) return;
+      selectedWeapon = button.dataset.weapon;
+      for (const option of weaponButtons) {
+        option.setAttribute("aria-pressed", String(option === button));
+      }
+      equippedWeapon.textContent = selectedWeapon;
+      stageStatus.textContent = `${selectedWeapon} 선택 완료 · 오른쪽 아치로 들어가세요.`;
+    }
+
+    weaponButtons.forEach(button => {
+      button.addEventListener("click", () => selectWeapon(button));
+    });
+    document.addEventListener("keydown", event => {
+      if (dungeon !== startingRoom || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+      const button = weaponButtons[Number(event.key) - 1];
+      if (button) selectWeapon(button);
+    });
+
     // 전투 정보를 숨기고 방 중앙에서 입구를 바라보며 시작한다.
     function startAtEntrance() {
       renderRoom(startingRoom);
       stats.style.display = "none";
       stageTitle.textContent = "스테이지 0 · 던전 입구";
-      stageGuide.textContent = "돌길을 따라 오른쪽 아치로 들어가면 스테이지 1이 시작됩니다.";
+      stageGuide.textContent = "위쪽 무기를 클릭하거나 숫자 1·2·3으로 하나를 선택하세요.";
       room.setAttribute("aria-label", "스테이지 0. 13×9 석조 홀 오른쪽 중앙에 던전 입구가 있습니다.");
       playerPosition.x = columns / 2;
       playerPosition.y = gateY + 0.5;
@@ -626,6 +714,7 @@
 
     // 스테이지 1의 전투 화면을 복원하고 슬라임을 배치한다.
     function enterDungeon() {
+      stageStatus.textContent = "";
       renderRoom(firstRoom);
       stats.style.display = "";
       stageTitle.textContent = document.title = firstRoomTitle;
@@ -648,7 +737,13 @@
       const x = Math.floor(playerPosition.x);
       // 시작 방에서는 오른쪽 입구만 처리한다.
       if (dungeon === startingRoom) {
-        if (x === gateX) enterDungeon();
+        if (x !== gateX) return;
+        if (!selectedWeapon) {
+          playerPosition.x = gateX - 0.5;
+          stageStatus.textContent = "던전에 들어가기 전에 무기를 하나 선택하세요.";
+          return;
+        }
+        enterDungeon();
         return;
       }
       const inFirstRoom = dungeon === firstRoom;
