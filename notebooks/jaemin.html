@@ -139,6 +139,16 @@
       transform: translate(-50%, -50%);
     }
 
+    /* 화살은 진행 방향에 맞춰 회전한다. */
+    .bow-arrow {
+      position: absolute;
+      z-index: 2;
+      pointer-events: none;
+      background: linear-gradient(90deg, #f97854 22%, #ffe4ab 22% 69%, var(--arrow-color) 69%);
+      clip-path: polygon(0 12%, 18% 12%, 25% 38%, 68% 38%, 68% 0, 100% 50%, 68% 100%, 68% 62%, 25% 62%, 18% 88%, 0 88%, 7% 50%);
+      transform: translate(-50%, -50%) rotate(var(--angle));
+    }
+
     .sword-wave {
       position: absolute;
       z-index: 2;
@@ -564,6 +574,12 @@
     spearWalk.src = "./smiling-knight-spear-walk.png";
     spearAttack.src = "./smiling-knight-spear-attack.png";
 
+    // 활도 5개 방향을 저장하고 오른쪽 세 방향은 좌우 반전한다.
+    const bowWalk = new Image();
+    const bowAttack = new Image();
+    bowWalk.src = "./smiling-knight-bow-walk.png";
+    bowAttack.src = "./smiling-knight-bow-attack.png";
+
     function drawIdle() {
       const view = views[facing];
       drawMotion(view.sheet, 1, view);
@@ -571,6 +587,7 @@
 
     function drawMotion(sheet, column, view, width = frameSize) {
       const spear = selectedWeapon === "창";
+      const bow = selectedWeapon === "활";
       const attacking = sheet === attackSheet;
       let height = frameSize;
       let foot = frameSize;
@@ -580,12 +597,16 @@
         width = 320;
         height = 352;
         foot = 208;
+      } else if (bow) {
+        sheet = attacking ? bowAttack : bowWalk;
+        width = height = 192;
+        foot = 152;
       }
       const visible = Boolean(walkContext && sheet?.complete && sheet.naturalWidth);
       player.hidden = visible;
       walkCanvas.hidden = !visible;
       if (!visible) return;
-      const row = spear && !attacking && view.sheet === diagonalWalkSheet
+      const row = (spear || bow) && !attacking && view.sheet === diagonalWalkSheet
         ? view.row + 3 : view.row;
       const scale = view.scale;
       const frame = `${sheet.src}:${row}:${scale}:${column}`;
@@ -799,6 +820,8 @@
       for (const reward of rewards) reward.element.hidden = inFirstRoom;
       wave?.element.remove();
       wave = null;
+      for (const arrow of arrows) arrow.element.remove();
+      arrows.length = 0;
       attack = null;
       walkDistance = 0;
       playerPosition.x = inFirstRoom ? 1.5 : gateX - 0.5;
@@ -826,6 +849,7 @@
     const waveRange = playerHeight * 1.5;
     let attack;
     let wave;
+    const arrows = [];
 
     room.addEventListener("pointerdown", (event) => {
       if (!playerHealth.value || !remainingEnemies) return;
@@ -845,12 +869,54 @@
       startedAt ??= now;
       attack = {
         started: now, view: attackViews[sector],
-        sector, spear: selectedWeapon === "창",
+        sector, weapon: selectedWeapon,
         timing: attackTier === 1 ? basicAttack : upgradedAttack,
         tier: attackTiers[attackTier - 1],
         dx: dx / length, dy: dy / length, angle, released: false,
       };
     });
+
+    // 준비, 당기기, 조준, 발사, 복귀 순으로 재생한다.
+    function drawBow(age) {
+      const progress = age / attack.timing.duration;
+      const column = progress < 0.15 ? 0 : progress < 0.32 ? 1 :
+        progress < 0.52 ? 2 : progress < 0.75 ? 3 : 4;
+      drawMotion(attackSheet, column, attack.view);
+      if (column < 3 || attack.released) return;
+      attack.released = true;
+      const element = document.createElement("div");
+      element.className = "bow-arrow";
+      element.setAttribute("aria-hidden", "true");
+      element.style.width = `${0.85 / columns * 100}%`;
+      element.style.height = `${0.23 / rows * 100}%`;
+      element.style.setProperty("--angle", `${attack.angle}rad`);
+      element.style.setProperty("--arrow-color", attack.tier.core);
+      room.append(element);
+      arrows.push({
+        element, x: playerPosition.x, y: playerPosition.y,
+        dx: attack.dx, dy: attack.dy, damage: attack.tier.damage, hit: new Set(),
+      });
+    }
+
+    // 연속 발사해도 앞서 쏜 화살은 계속 이동한다.
+    function updateArrows(seconds, now) {
+      for (let i = arrows.length - 1; i >= 0; i--) {
+        const arrow = arrows[i];
+        const step = 11 * seconds;
+        const x = arrow.x + arrow.dx * step;
+        const y = arrow.y + arrow.dy * step;
+        const wall = dungeon[Math.floor(y)]?.[Math.floor(x)] !== ".";
+        if (!wall) hitSegment(arrow, step, now, true);
+        if (wall || arrow.hit.size || !remainingEnemies) {
+          arrow.element.remove();
+          arrows.splice(i, 1);
+          continue;
+        }
+        arrow.x = x;
+        arrow.y = y;
+        placeOnFloor(arrow.element, x, y - playerHeight * 0.32);
+      }
+    }
 
     function launchWave() {
       wave?.element.remove();
@@ -868,9 +934,12 @@
         x: playerPosition.x, y: playerPosition.y, traveled: 0, hit: new Set() };
     }
 
-    // 검기 이동 구간과 창의 접촉 구간에 같은 피해와 보상 처리를 적용한다.
-    function hitSegment(strike, step, now) {
-      for (const slime of enemies) {
+    // 화살은 진행 방향에서 가장 먼저 닿는 적 한 마리만 맞힌다.
+    function hitSegment(strike, step, now, singleHit = false) {
+      const targets = singleHit ? [...enemies].sort((a, b) =>
+        (a.x - b.x) * strike.dx + (a.y - b.y) * strike.dy) : enemies;
+      for (const slime of targets) {
+        if (singleHit && strike.hit.size) break;
         if (!slime.health.value || strike.hit.has(slime)) continue;
         const offsetX = slime.x - strike.x;
         const offsetY = slime.y - strike.y;
@@ -1183,8 +1252,10 @@
       if (attack) {
         const age = now - attack.started;
         walkDistance = 0;
-        if (attack.spear) {
+        if (attack.weapon === "창") {
           drawThrust(age, now);
+        } else if (attack.weapon === "활") {
+          drawBow(age);
         } else {
           const column = age < attack.timing.swing ? 0 : age < attack.timing.followThrough ? 1 : 2;
           drawMotion(attackSheet, column, attack.view, attackFrameWidth);
@@ -1202,6 +1273,7 @@
         drawIdle();
       }
       updateWave(seconds, now);
+      updateArrows(seconds, now);
       if (enemiesAlerted && melee.health.value) updateMelee(seconds, now);
       if (enemiesAlerted && playerHealth.value && ranged.health.value) updateRanged(seconds, now);
       if (playerHealth.value) updateSlimeShots(seconds, now);
