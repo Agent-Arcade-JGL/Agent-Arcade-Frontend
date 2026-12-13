@@ -376,6 +376,7 @@
       room.style.aspectRatio = `${columns} / ${rows}`;
       room.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
       room.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+      drawnFrame = "";
       player.style.height = walkCanvas.style.height = `${playerHeight / rows * 100}%`;
       walkCanvas.style.width = `${playerHeight / columns * 100}%`;
 
@@ -557,25 +558,49 @@
     let walkDistance = 0;
     let drawnFrame = "";
 
+    // 창 시트는 정면, 후면, 왼쪽, 왼쪽 아래, 왼쪽 위 순서다.
+    const spearWalk = new Image();
+    const spearAttack = new Image();
+    spearWalk.src = "./smiling-knight-spear-walk.png";
+    spearAttack.src = "./smiling-knight-spear-attack.png";
+
+    function drawIdle() {
+      const view = views[facing];
+      drawMotion(view.sheet, 1, view);
+    }
+
     function drawMotion(sheet, column, view, width = frameSize) {
+      const spear = selectedWeapon === "창";
+      const attacking = sheet === attackSheet;
+      let height = frameSize;
+      let foot = frameSize;
+      if (spear) {
+        sheet = attacking ? spearAttack : spearWalk;
+        // 긴 창의 여백을 제외한 발 위치를 기존 캐릭터와 맞춘다.
+        width = 320;
+        height = 352;
+        foot = 208;
+      }
       const visible = Boolean(walkContext && sheet?.complete && sheet.naturalWidth);
       player.hidden = visible;
       walkCanvas.hidden = !visible;
       if (!visible) return;
-      const { row, scale } = view;
+      const row = spear && !attacking && view.sheet === diagonalWalkSheet
+        ? view.row + 3 : view.row;
+      const scale = view.scale;
       const frame = `${sheet.src}:${row}:${scale}:${column}`;
       if (drawnFrame === frame) return;
       drawnFrame = frame;
 
-      // 검을 뻗은 자세까지 담도록 공격 프레임에만 넓은 캔버스를 사용한다.
-      if (walkCanvas.width !== width) {
-        walkCanvas.width = width;
-        walkCanvas.style.width = `${width / frameSize * playerHeight / columns * 100}%`;
-      }
-      walkContext.clearRect(0, 0, width, frameSize);
+      if (walkCanvas.width !== width) walkCanvas.width = width;
+      if (walkCanvas.height !== height) walkCanvas.height = height;
+      walkCanvas.style.width = `${width / frameSize * playerHeight / columns * 100}%`;
+      walkCanvas.style.height = `${height / frameSize * playerHeight / rows * 100}%`;
+      walkCanvas.style.transform = `translate(-50%, ${-foot / height * 100}%)`;
+      walkContext.clearRect(0, 0, width, height);
       walkContext.setTransform(scale, 0, 0, 1, scale === -1 ? width : 0, 0);
-      walkContext.drawImage(sheet, column * width, row * frameSize, width, frameSize,
-        0, 0, width, frameSize);
+      walkContext.drawImage(sheet, column * width, row * height, width, height,
+        0, 0, width, height);
       walkContext.resetTransform();
     }
 
@@ -683,6 +708,7 @@
     function selectWeapon(button) {
       if (dungeon !== startingRoom) return;
       selectedWeapon = button.dataset.weapon;
+      drawIdle();
       for (const option of weaponButtons) {
         option.setAttribute("aria-pressed", String(option === button));
       }
@@ -723,7 +749,7 @@
       Object.assign(playerPosition, firstRoomSpawn);
       walkDistance = 0;
       showFacing("down");
-      drawMotion(null);
+      drawIdle();
       placePlayer();
       melee = spawnSlime(slimeX, slimeY, "melee");
       ranged = spawnSlime(slimeX, playerPosition.y, "ranged");
@@ -778,7 +804,7 @@
       playerPosition.x = inFirstRoom ? 1.5 : gateX - 0.5;
       playerPosition.y = gateY + 0.5;
       showFacing(inFirstRoom ? "right" : "left");
-      drawMotion(null);
+      drawIdle();
       placePlayer();
 
       stageTitle.textContent = document.title = inFirstRoom ? "스테이지 2" : firstRoomTitle;
@@ -819,6 +845,7 @@
       startedAt ??= now;
       attack = {
         started: now, view: attackViews[sector],
+        sector, spear: selectedWeapon === "창",
         timing: attackTier === 1 ? basicAttack : upgradedAttack,
         tier: attackTiers[attackTier - 1],
         dx: dx / length, dy: dy / length, angle, released: false,
@@ -841,26 +868,17 @@
         x: playerPosition.x, y: playerPosition.y, traveled: 0, hit: new Set() };
     }
 
-    function updateWave(seconds, now) {
-      if (!wave) return;
-      const step = Math.min(8.5 * seconds, waveRange - wave.traveled);
-      const x = wave.x + wave.dx * step;
-      const y = wave.y + wave.dy * step;
-      if (dungeon[Math.floor(y + wave.dy * 0.2)]?.[Math.floor(x + wave.dx * 0.2)] !== ".") {
-        wave.element.remove();
-        wave = null;
-        return;
-      }
-      // 프레임 사이의 이동 구간을 검사하고, 검기 하나당 각 슬라임을 한 번만 맞힌다.
+    // 검기 이동 구간과 창의 접촉 구간에 같은 피해와 보상 처리를 적용한다.
+    function hitSegment(strike, step, now) {
       for (const slime of enemies) {
-        if (!slime.health.value || wave.hit.has(slime)) continue;
-        const offsetX = slime.x - wave.x;
-        const offsetY = slime.y - wave.y;
-        const along = Math.max(0, Math.min(step, offsetX * wave.dx + offsetY * wave.dy));
-        if (Math.hypot(offsetX - along * wave.dx, offsetY - along * wave.dy) > 0.48) continue;
-        wave.hit.add(slime);
+        if (!slime.health.value || strike.hit.has(slime)) continue;
+        const offsetX = slime.x - strike.x;
+        const offsetY = slime.y - strike.y;
+        const along = Math.max(0, Math.min(step, offsetX * strike.dx + offsetY * strike.dy));
+        if (Math.hypot(offsetX - along * strike.dx, offsetY - along * strike.dy) > 0.48) continue;
+        strike.hit.add(slime);
         showHit(slime.x, slime.y - slimeHeight * 0.45);
-        if (!loseHealth(slime.health, wave.damage)) {
+        if (!loseHealth(slime.health, strike.damage)) {
           // 체력이 0이면 슬라임과 체력 표시를 치우고 진행 중인 공격을 종료한다.
           slime.element.remove();
           slime.health.bar.remove();
@@ -879,7 +897,7 @@
           }
           continue;
         }
-        const knockback = { x: wave.dx, y: wave.dy };
+        const knockback = { x: strike.dx, y: strike.dy };
         if (slime === melee && meleeAttack) {
           // 점프는 예정된 착지점까지 이어가고, 밀림은 착지 공격 뒤에 적용한다.
           if (meleeAttack.kind === "jump") {
@@ -893,6 +911,38 @@
         }
         moveSlime(slime, knockback, 0.4);
       }
+    }
+
+    // 준비 → 빠르게 뻗기 → 짧게 멈추기 → 회수. 창은 캐릭터 손에 붙어 있다.
+    function drawThrust(age, now) {
+      const progress = age / attack.timing.duration;
+      const column = progress < 0.12 ? 0 : progress < 0.30 ? 1 :
+        progress < 0.37 ? 2 : progress < 0.44 ? 3 :
+        progress < 0.62 ? 4 : progress < 0.74 ? 3 : progress < 0.86 ? 2 : 0;
+      drawMotion(attackSheet, column, attack.view);
+      if (progress < 0.44 || attack.released) return;
+
+      // 최대 연장 시점에 한 번만, 화면에 그린 8방향과 같은 방향으로 판정한다.
+      attack.released = true;
+      const angle = attack.sector * Math.PI / 4;
+      hitSegment({
+        x: playerPosition.x, y: playerPosition.y,
+        dx: Math.cos(angle), dy: Math.sin(angle),
+        damage: attack.tier.damage, hit: new Set(),
+      }, playerHeight * 1.15, now);
+    }
+
+    function updateWave(seconds, now) {
+      if (!wave) return;
+      const step = Math.min(8.5 * seconds, waveRange - wave.traveled);
+      const x = wave.x + wave.dx * step;
+      const y = wave.y + wave.dy * step;
+      if (dungeon[Math.floor(y + wave.dy * 0.2)]?.[Math.floor(x + wave.dx * 0.2)] !== ".") {
+        wave.element.remove();
+        wave = null;
+        return;
+      }
+      hitSegment(wave, step, now);
       wave.traveled += step;
       if (wave.traveled >= waveRange) {
         wave.element.remove();
@@ -1132,12 +1182,16 @@
       if (attack && now - attack.started >= attack.timing.duration) attack = null;
       if (attack) {
         const age = now - attack.started;
-        const column = age < attack.timing.swing ? 0 : age < attack.timing.followThrough ? 1 : 2;
         walkDistance = 0;
-        drawMotion(attackSheet, column, attack.view, attackFrameWidth);
-        if (column > 0 && !attack.released) {
-          attack.released = true;
-          launchWave();
+        if (attack.spear) {
+          drawThrust(age, now);
+        } else {
+          const column = age < attack.timing.swing ? 0 : age < attack.timing.followThrough ? 1 : 2;
+          drawMotion(attackSheet, column, attack.view, attackFrameWidth);
+          if (column > 0 && !attack.released) {
+            attack.released = true;
+            launchWave();
+          }
         }
       } else if (moved) {
         const view = views[facing];
@@ -1145,9 +1199,7 @@
         walkDistance = (walkDistance + moved) % (tilesPerFrame * frameCount);
       } else {
         walkDistance = 0;
-        // 대각선에서는 양발이 모인 프레임을 정지 자세로 사용한다.
-        const view = views[facing];
-        drawMotion(view.sheet, 1, view);
+        drawIdle();
       }
       updateWave(seconds, now);
       if (enemiesAlerted && melee.health.value) updateMelee(seconds, now);
