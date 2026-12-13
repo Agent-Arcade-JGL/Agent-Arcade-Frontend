@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <!-- 모바일에서도 기기의 화면 너비를 기준으로 배치한다. -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>슬라임 서식지</title>
+  <title>던전 입구</title>
   <link rel="preload" as="image" href="./smiling-knight-back.png">
   <link rel="preload" as="image" href="./smiling-knight-side.png">
   <link rel="preload" as="image" href="./smiling-knight-walk.png">
@@ -160,6 +160,17 @@
       background: #263747;
       box-shadow: inset 0 0 0 2px #e0be70, inset 0 0 12px #8fb8da77;
     }
+    /* 시작 방의 입구에 화살표를 표시하고 슬라임 흔적을 숨긴다. */
+    .starting-room .exit-gate {
+      display: grid;
+      place-items: center;
+      color: #ffe6a3;
+      font: bold clamp(14px, 3vw, 28px) monospace;
+      border-radius: 45% 45% 0 0;
+    }
+    .starting-room .exit-gate::after { content: "➜"; }
+    .starting-room .slime-trace::after,
+    .starting-room .slime-trace::before { display: none; }
     /* 두 번째 방은 장식 없는 기본 돌바닥으로 표시한다. */
     .plain-room .tile:not(.wall):not(.exit-gate) { background: #555862; }
     .plain-room .tile:nth-child(3n):not(.wall):not(.exit-gate) { background: #5b5e68; }
@@ -291,6 +302,9 @@
 
     const columns = dungeon[0].length;
     const rows = dungeon.length;
+    // 시작 방의 오른쪽 중앙을 통과할 수 있는 바닥으로 만든다.
+    const startingRoom = createDungeon(columns, rows);
+    startingRoom[gateY][gateX] = ".";
     const secondRoom = createDungeon(columns, rows);
     // 새 방의 양쪽 통로를 기존 철창과 같은 행에 배치한다.
     secondRoom[gateY][0] = ".";
@@ -359,9 +373,9 @@
       placeOnFloor(health.bar, x, y - slimeHeight - 0.12);
       return { x, y, element, health, readyAt: 0 };
     }
-    const melee = spawnSlime(slimeX, slimeY, "melee");
-    const ranged = spawnSlime(slimeX, playerPosition.y, "ranged");
-    const enemies = [melee, ranged];
+    // 슬라임은 스테이지 1에 진입할 때 생성한다.
+    let melee, ranged;
+    const enemies = [];
     let meleeAttack = null;
     let nextMeleeAttack = "charge";
     const slimeShots = [];
@@ -558,9 +572,54 @@
       stageStatus.textContent = "철창 개방 · 오른쪽 통로로 들어가세요";
     }
 
+    const stats = document.querySelector(".dungeon-stats");
+    // 시작 방에서 이동해도 스테이지 1의 원래 시작 좌표를 유지한다.
+    const firstRoomSpawn = { ...playerPosition };
+
+    // 전투 정보를 숨기고 방 중앙에서 입구를 바라보며 시작한다.
+    function startAtEntrance() {
+      dungeon = startingRoom;
+      room.classList.add("starting-room");
+      gateTile.classList.add("open");
+      stats.style.display = "none";
+      stageTitle.textContent = "스테이지 0 · 던전 입구";
+      stageGuide.textContent = "오른쪽 화살표가 있는 입구로 걸어가면 스테이지 1이 시작됩니다.";
+      room.setAttribute("aria-label", "스테이지 0. 오른쪽 중앙에 던전 입구가 있습니다.");
+      playerPosition.x = columns / 2;
+      playerPosition.y = gateY + 0.5;
+      showFacing("right");
+      placePlayer();
+    }
+
+    // 스테이지 1의 철창과 전투 화면을 복원하고 슬라임을 배치한다.
+    function enterDungeon() {
+      dungeon = firstRoom;
+      room.classList.remove("starting-room");
+      gateTile.classList.remove("open");
+      stats.style.display = "";
+      stageTitle.textContent = document.title = firstRoomTitle;
+      stageGuide.textContent = firstRoomGuide;
+      room.setAttribute("aria-label", firstRoomLabel);
+      Object.assign(playerPosition, firstRoomSpawn);
+      walkDistance = 0;
+      showFacing("down");
+      drawMotion(null);
+      placePlayer();
+      melee = spawnSlime(slimeX, slimeY, "melee");
+      ranged = spawnSlime(slimeX, playerPosition.y, "ranged");
+      enemies.push(melee, ranged);
+      remainingEnemies = enemies.length;
+      enemyCount.textContent = remainingEnemies;
+    }
+
     function updateRoomTransition() {
       if (Math.floor(playerPosition.y) !== gateY) return;
       const x = Math.floor(playerPosition.x);
+      // 시작 방에서는 오른쪽 입구만 처리한다.
+      if (dungeon === startingRoom) {
+        if (x === gateX) enterDungeon();
+        return;
+      }
       const inFirstRoom = dungeon === firstRoom;
       if (inFirstRoom && (!gateOpen || x !== gateX)) return;
       if (!inFirstRoom && x !== 0) {
@@ -596,7 +655,7 @@
       drawMotion(null);
       placePlayer();
 
-      stageTitle.textContent = inFirstRoom ? "스테이지 2" : firstRoomTitle;
+      stageTitle.textContent = document.title = inFirstRoom ? "스테이지 2" : firstRoomTitle;
       stageGuide.textContent = inFirstRoom ? "왼쪽 입구는 이전 방으로 이어집니다." : firstRoomGuide;
       timeLabel.textContent = inFirstRoom ? "스테이지 1 기록" : "플레이 시간";
       stageStatus.textContent = inFirstRoom ? "스테이지 2에 입장했습니다" : "슬라임 서식지로 돌아왔습니다";
@@ -925,7 +984,8 @@
       const oldX = playerPosition.x;
       const oldY = playerPosition.y;
       if (dx || dy) {
-        startedAt ??= now;
+        // 시작 방에서 이동한 시간은 기록에 포함하지 않는다.
+        if (dungeon === firstRoom) startedAt ??= now;
         // 대각선 속도를 맞추고, 한 축이 벽에 막혀도 다른 축으로는 이동한다.
         const movementSpeed = now < slowedUntil ? speed * 0.75 : speed;
         const distance = movementSpeed * seconds / Math.hypot(dx, dy);
@@ -942,7 +1002,7 @@
 
       const moved = Math.hypot(playerPosition.x - oldX, playerPosition.y - oldY);
       // 이동 입력만으로는 깨우지 않고, 플레이어 좌표가 바뀐 첫 프레임부터 추적한다.
-      if (moved) enemiesAlerted = true;
+      if (moved && dungeon === firstRoom) enemiesAlerted = true;
       if (attack && now - attack.started >= attack.timing.duration) attack = null;
       if (attack) {
         const age = now - attack.started;
@@ -978,8 +1038,8 @@
       if (playerHealth.value) requestAnimationFrame(update);
     }
 
-    showFacing("down");
-    placePlayer();
+    // 게임을 스테이지 0에서 시작한다.
+    startAtEntrance();
     requestAnimationFrame(update);
   </script>
 </body>
