@@ -98,6 +98,21 @@
     }
     .health-bar span { flex: 1; background: #596064; }
     .health-bar .filled { background: #8ce47c; }
+    .health-bar .bonus { background: #69ceff; }
+    /* 검기 게이지는 체력바에 붙여 캐릭터와 함께 이동한다. */
+    .health-bar[data-wave]::after {
+      content: "";
+      position: absolute;
+      inset: 100% 0 auto;
+      height: 4px;
+      border: 2px solid #171c24;
+      border-top: 0;
+      background: linear-gradient(to right, #65dfff var(--charge, 100%), #374254 0);
+    }
+    .health-bar[data-wave="ready"]::after {
+      background: #ffda70;
+      box-shadow: 0 2px 5px #ffca5366;
+    }
     .health-bar.enemy .filled { background: #ff987a; }
     .defeat {
       position: absolute;
@@ -147,6 +162,17 @@
       background: linear-gradient(90deg, #f97854 22%, #ffe4ab 22% 69%, var(--arrow-color) 69%);
       clip-path: polygon(0 12%, 18% 12%, 25% 38%, 68% 38%, 68% 0, 100% 50%, 68% 100%, 68% 62%, 25% 62%, 18% 88%, 0 88%, 7% 50%);
       transform: translate(-50%, -50%) rotate(var(--angle));
+    }
+
+    /* 기본 공격의 호는 캐릭터를 중심으로 돌고 멀리 날아가지 않는다. */
+    .sword-swing {
+      position: absolute;
+      z-index: 2;
+      aspect-ratio: 1;
+      pointer-events: none;
+      background: conic-gradient(from 30deg, transparent, #ffefb0 58deg, white 70deg, transparent 71deg);
+      mask-image: radial-gradient(closest-side, transparent 78%, black 96%, transparent);
+      transform: translate(-50%, -50%) rotate(var(--sweep));
     }
 
     .sword-wave {
@@ -291,7 +317,7 @@
 <body>
   <main class="dungeon-screen">
     <h1 id="stage-title">스테이지 1 · 슬라임 서식지</h1>
-    <p class="dungeon-controls"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 또는 방향키로 이동 · 던전 안에서 마우스 왼쪽 클릭으로 조준 공격</p>
+    <p class="dungeon-controls"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 또는 방향키로 이동 · 던전 안에서 왼쪽 클릭으로 기본 공격<span id="sword-controls" hidden> · 오른쪽 클릭으로 검기 (피해 2배 · <span id="wave-cooldown">준비 완료</span>)</span></p>
     <div class="dungeon-stats">
       <span>장착 무기 <strong id="equipped-weapon"></strong></span>
       <span>남은 몬스터 <strong id="enemy-count"></strong></span>
@@ -438,32 +464,37 @@
       element.style.top = `${y / rows * 100}%`;
     }
 
-    const maxHealth = 5;
+    const healthSlots = 5;
     function createHealth(label, enemy = false) {
       const bar = document.createElement("div");
       bar.className = enemy ? "health-bar enemy" : "health-bar";
       bar.setAttribute("role", "meter");
       bar.setAttribute("aria-label", label);
       bar.setAttribute("aria-valuemin", "0");
-      bar.setAttribute("aria-valuemax", String(maxHealth));
-      bar.setAttribute("aria-valuenow", String(maxHealth));
-      const cells = Array.from({ length: maxHealth }, () => {
+      bar.setAttribute("aria-valuemax", String(healthSlots));
+      bar.setAttribute("aria-valuenow", String(healthSlots));
+      const cells = Array.from({ length: healthSlots }, () => {
         const cell = document.createElement("span");
         cell.className = "filled";
         bar.append(cell);
         return cell;
       });
       room.append(bar);
-      return { value: maxHealth, bar, cells };
+      return { value: healthSlots, bar, cells };
     }
 
-    // 공격 데미지만큼 칸을 비운다. 몬스터 공격은 기본값인 1을 쓴다.
-    function loseHealth(health, damage = 1) {
-      if (health.value === 0) return false;
-      const nextHealth = Math.max(0, health.value - damage);
-      for (let index = nextHealth; index < health.value; index++) health.cells[index].className = "";
-      health.value = nextHealth;
+    // 기본 체력보다 많은 부분은 왼쪽부터 파란색으로 덮는다.
+    function renderHealth(health) {
+      health.cells.forEach((cell, index) => {
+        cell.className = index < health.value - healthSlots ? "filled bonus"
+          : index < health.value ? "filled" : "";
+      });
       health.bar.setAttribute("aria-valuenow", String(health.value));
+    }
+
+    function loseHealth(health, damage = 1) {
+      health.value = Math.max(0, health.value - damage);
+      renderHealth(health);
       return health.value > 0;
     }
 
@@ -557,7 +588,10 @@
     });
 
     function placePlayer() {
-      placeOnFloor(playerHealth.bar, playerPosition.x, playerPosition.y - playerHeight - 0.12);
+      // 위쪽 벽 근처에서도 두 막대가 화면 밖으로 잘리지 않게 한다.
+      const barY = (playerPosition.y - playerHeight - 0.12) / rows * 100;
+      playerHealth.bar.style.left = `${playerPosition.x / columns * 100}%`;
+      playerHealth.bar.style.top = `max(10px, calc(${barY}% - ${selectedWeapon === "칼" ? 6 : 0}px))`;
       player.style.left = `${playerPosition.x / columns * 100}%`;
       player.style.top = `${playerPosition.y / rows * 100}%`;
       walkCanvas.style.left = player.style.left;
@@ -729,6 +763,15 @@
     function selectWeapon(button) {
       if (dungeon !== startingRoom) return;
       selectedWeapon = button.dataset.weapon;
+      // 시작 방에서만 무기를 바꿀 수 있으므로 선택 시 최대 체력으로 시작한다.
+      const sword = selectedWeapon === "칼";
+      playerHealth.value = sword ? 7 : healthSlots;
+      playerHealth.bar.setAttribute("aria-valuemax", String(playerHealth.value));
+      renderHealth(playerHealth);
+      document.getElementById("sword-controls").hidden = !sword;
+      if (sword) playerHealth.bar.setAttribute("data-wave", "ready");
+      else playerHealth.bar.removeAttribute("data-wave");
+      placePlayer();
       drawIdle();
       for (const option of weaponButtons) {
         option.setAttribute("aria-pressed", String(option === button));
@@ -818,6 +861,7 @@
 
       // 획득한 능력치와 보상은 유지하고, 바닥에 남은 보상은 원래 방에서만 보인다.
       for (const reward of rewards) reward.element.hidden = inFirstRoom;
+      swing.hidden = true;
       wave?.element.remove();
       wave = null;
       for (const arrow of arrows) arrow.element.remove();
@@ -846,14 +890,29 @@
       if (playTime.textContent !== label) playTime.textContent = label;
     }
 
-    const waveRange = playerHeight * 1.5;
+    // 칼 기본 공격과 검기의 최대 사거리 (타일 단위)
+    const swordRange = 1;
+    const waveRange = 2;
+    const waveCooldown = 5000;
+    let waveReadyAt = 0;
+    const cooldownLabel = document.getElementById("wave-cooldown");
+    const swing = document.createElement("div");
+    swing.className = "sword-swing";
+    swing.hidden = true;
+    swing.setAttribute("aria-hidden", "true");
+    room.append(swing);
     let attack;
     let wave;
     const arrows = [];
 
+    room.addEventListener("contextmenu", event => {
+      if (selectedWeapon === "칼" && dungeon === firstRoom) event.preventDefault();
+    });
+
     room.addEventListener("pointerdown", (event) => {
       if (!playerHealth.value || !remainingEnemies) return;
-      if (event.pointerType !== "mouse" || event.button !== 0 || attack) return;
+      const skill = selectedWeapon === "칼" && event.button === 2;
+      if (event.pointerType !== "mouse" || (event.button !== 0 && !skill) || attack) return;
       const rect = room.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
 
@@ -866,10 +925,11 @@
       const angle = Math.atan2(dy, dx);
       const sector = (Math.round(angle / (Math.PI / 4)) + 8) % 8;
       const now = performance.now();
+      if (skill && now < waveReadyAt) return;
       startedAt ??= now;
       attack = {
         started: now, view: attackViews[sector],
-        sector, weapon: selectedWeapon,
+        sector, skill, weapon: selectedWeapon,
         timing: attackTier === 1 ? basicAttack : upgradedAttack,
         tier: attackTiers[attackTier - 1],
         dx: dx / length, dy: dy / length, angle, released: false,
@@ -918,7 +978,43 @@
       }
     }
 
-    function launchWave() {
+    function drawSword(age, now) {
+      const { timing, view, skill, angle } = attack;
+      const column = age < timing.swing ? 0 : age < timing.followThrough ? 1 : 2;
+      drawMotion(attackSheet, column, view, attackFrameWidth);
+      if (!column) return;
+
+      if (!skill) {
+        const phase = (age - timing.swing) / (timing.duration - timing.swing);
+        swing.hidden = false;
+        swing.style.width = `${2 * swordRange / columns * 100}%`;
+        swing.style.setProperty("--sweep", `${angle + (phase - 0.2) * 1.65}rad`);
+        swing.style.opacity = 1 - phase;
+        placeOnFloor(swing, playerPosition.x, playerPosition.y - playerHeight * 0.32);
+      }
+
+      if (attack.released) return;
+      attack.released = true;
+      if (skill) {
+        launchWave(now);
+        return;
+      }
+
+      // 기본 공격은 클릭 방향을 중심으로 120도 안에 있는 적마다 한 번씩 적용한다.
+      for (const slime of enemies) {
+        if (!slime.health.value) continue;
+        const x = slime.x - playerPosition.x;
+        const y = slime.y - playerPosition.y;
+        const distance = Math.hypot(x, y);
+        if (distance > swordRange || x * attack.dx + y * attack.dy < distance * 0.5) continue;
+        damageSlime(slime, { dx: attack.dx, dy: attack.dy, damage: attack.tier.damage }, now);
+      }
+    }
+
+    function launchWave(now) {
+      // 발사 시점부터 검기에만 재사용 대기 시간을 적용한다.
+      waveReadyAt = now + waveCooldown;
+      playerHealth.bar.setAttribute("data-wave", "charging");
       wave?.element.remove();
       const element = document.createElement("div");
       element.className = "sword-wave";
@@ -930,7 +1026,8 @@
       element.style.setProperty("--wave-angle", `${attack.angle}rad`);
       room.append(element);
       // 검기를 발사할 때의 데미지를 유지한다.
-      wave = { element, dx: attack.dx, dy: attack.dy, damage: attack.tier.damage,
+      wave = { element, dx: attack.dx, dy: attack.dy, damage: attack.tier.damage * 2,
+        startX: playerPosition.x, startY: playerPosition.y,
         x: playerPosition.x, y: playerPosition.y, traveled: 0, hit: new Set() };
     }
 
@@ -943,43 +1040,49 @@
         if (!slime.health.value || strike.hit.has(slime)) continue;
         const offsetX = slime.x - strike.x;
         const offsetY = slime.y - strike.y;
+        // 검기의 충돌 여유 폭이 지정한 최대 사거리를 늘리지 않게 한다.
+        if (strike === wave && Math.hypot(slime.x - wave.startX, slime.y - wave.startY) > waveRange) continue;
         const along = Math.max(0, Math.min(step, offsetX * strike.dx + offsetY * strike.dy));
         if (Math.hypot(offsetX - along * strike.dx, offsetY - along * strike.dy) > 0.48) continue;
         strike.hit.add(slime);
-        showHit(slime.x, slime.y - slimeHeight * 0.45);
-        if (!loseHealth(slime.health, strike.damage)) {
-          // 체력이 0이면 슬라임과 체력 표시를 치우고 진행 중인 공격을 종료한다.
-          slime.element.remove();
-          slime.health.bar.remove();
-          if (slime === melee) meleeAttack = null;
-          dropReward(slime.x, slime.y, "experience");
-          dropReward(slime.x, slime.y, "gold");
-          enemyCount.textContent = --remainingEnemies;
-          if (!remainingEnemies) {
-            finishedAt = now;
-            updatePlayTime(now);
-            dropReward(slime.x, slime.y, "key");
-            stageStatus.textContent = `스테이지 클리어 · 기록 ${playTime.textContent} · 떨어진 열쇠를 주우세요`;
-            // 클리어 이후 이미 발사된 점액도 정리한다.
-            for (const shot of slimeShots) shot.element.remove();
-            slimeShots.length = 0;
-          }
-          continue;
-        }
-        const knockback = { x: strike.dx, y: strike.dy };
-        if (slime === melee && meleeAttack) {
-          // 점프는 예정된 착지점까지 이어가고, 밀림은 착지 공격 뒤에 적용한다.
-          if (meleeAttack.kind === "jump") {
-            meleeAttack.knockback = knockback;
-            continue;
-          }
-          meleeAttack = null;
-          melee.readyAt = now + 500;
-          melee.element.style.translate = "";
-          melee.element.style.scale = "";
-        }
-        moveSlime(slime, knockback, 0.4);
+        damageSlime(slime, strike, now);
       }
+    }
+
+    function damageSlime(slime, strike, now) {
+      showHit(slime.x, slime.y - slimeHeight * 0.45);
+      if (!loseHealth(slime.health, strike.damage)) {
+        // 체력이 0이면 슬라임과 체력 표시를 치우고 진행 중인 공격을 종료한다.
+        slime.element.remove();
+        slime.health.bar.remove();
+        if (slime === melee) meleeAttack = null;
+        dropReward(slime.x, slime.y, "experience");
+        dropReward(slime.x, slime.y, "gold");
+        enemyCount.textContent = --remainingEnemies;
+        if (!remainingEnemies) {
+          finishedAt = now;
+          updatePlayTime(now);
+          dropReward(slime.x, slime.y, "key");
+          stageStatus.textContent = `스테이지 클리어 · 기록 ${playTime.textContent} · 떨어진 열쇠를 주우세요`;
+          // 클리어 이후 이미 발사된 점액도 정리한다.
+          for (const shot of slimeShots) shot.element.remove();
+          slimeShots.length = 0;
+        }
+        return;
+      }
+      const knockback = { x: strike.dx, y: strike.dy };
+      if (slime === melee && meleeAttack) {
+        // 점프는 예정된 착지점까지 이어가고, 밀림은 착지 공격 뒤에 적용한다.
+        if (meleeAttack.kind === "jump") {
+          meleeAttack.knockback = knockback;
+          return;
+        }
+        meleeAttack = null;
+        melee.readyAt = now + 500;
+        melee.element.style.translate = "";
+        melee.element.style.scale = "";
+      }
+      moveSlime(slime, knockback, 0.4);
     }
 
     // 준비 → 빠르게 뻗기 → 짧게 멈추기 → 회수. 창은 캐릭터 손에 붙어 있다.
@@ -1248,7 +1351,10 @@
       const moved = Math.hypot(playerPosition.x - oldX, playerPosition.y - oldY);
       // 이동 입력만으로는 깨우지 않고, 플레이어 좌표가 바뀐 첫 프레임부터 추적한다.
       if (moved && dungeon === firstRoom) enemiesAlerted = true;
-      if (attack && now - attack.started >= attack.timing.duration) attack = null;
+      if (attack && now - attack.started >= attack.timing.duration) {
+        swing.hidden = true;
+        attack = null;
+      }
       if (attack) {
         const age = now - attack.started;
         walkDistance = 0;
@@ -1257,12 +1363,7 @@
         } else if (attack.weapon === "활") {
           drawBow(age);
         } else {
-          const column = age < attack.timing.swing ? 0 : age < attack.timing.followThrough ? 1 : 2;
-          drawMotion(attackSheet, column, attack.view, attackFrameWidth);
-          if (column > 0 && !attack.released) {
-            attack.released = true;
-            launchWave();
-          }
+          drawSword(age, now);
         }
       } else if (moved) {
         const view = views[facing];
@@ -1271,6 +1372,18 @@
       } else {
         walkDistance = 0;
         drawIdle();
+      }
+      if (waveReadyAt) {
+        const remaining = Math.max(0, waveReadyAt - now);
+        const charge = 1 - remaining / waveCooldown;
+        playerHealth.bar.style.setProperty("--charge", `${charge * 100}%`);
+        const secondsLeft = Math.ceil(remaining / 1000);
+        const label = secondsLeft > 0 ? `${secondsLeft}초 남음` : "준비 완료";
+        if (cooldownLabel.textContent !== label) cooldownLabel.textContent = label;
+        if (!remaining) {
+          waveReadyAt = 0;
+          playerHealth.bar.setAttribute("data-wave", "ready");
+        }
       }
       updateWave(seconds, now);
       updateArrows(seconds, now);
