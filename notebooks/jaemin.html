@@ -114,6 +114,12 @@
       box-shadow: 0 2px 5px #ffca5366;
     }
     .health-bar.enemy .filled { background: #ff987a; }
+    .health-bar.enemy .half {
+      background: linear-gradient(to right, #ff987a 50%, #596064 50%);
+    }
+    .bow-arrow.piercing {
+      background: linear-gradient(90deg, #579bff, #67efff 55%, white);
+    }
     .defeat {
       position: absolute;
       z-index: 4;
@@ -519,7 +525,8 @@
     function renderHealth(health) {
       health.cells.forEach((cell, index) => {
         cell.className = index < health.value - healthSlots ? "filled bonus"
-          : index < health.value ? "filled" : "";
+          : index + 1 <= health.value ? "filled"
+          : index < health.value ? "half" : "";
       });
       health.bar.setAttribute("aria-valuenow", String(health.value));
     }
@@ -773,7 +780,7 @@
           if (nextTier !== attackTier) {
             attackTier = nextTier;
             attackTierDisplay.textContent = attackTier;
-            attackDamageDisplay.textContent = attackTiers[attackTier - 1].damage;
+            attackDamageDisplay.textContent = basicDamage();
             attackInterval.textContent = `${upgradedAttack.duration / 1000}초`;
             if (remainingEnemies) stageStatus.textContent = `공격 ${attackTier}단계 해금`;
           }
@@ -799,8 +806,15 @@
     const equippedWeapon = document.getElementById("equipped-weapon");
     let selectedWeapon = null;
 
+    const basicArrow = { range: 4, damage: 0.5 };
+    const piercingArrow = { range: 5, damage: 1 };
+
+    function basicDamage() {
+      return selectedWeapon === "활" ? basicArrow.damage : attackTiers[attackTier - 1].damage;
+    }
+
     function hasSkill() {
-      return selectedWeapon === "칼" || selectedWeapon === "창";
+      return selectedWeapon !== null;
     }
 
     function selectWeapon(button) {
@@ -808,12 +822,14 @@
       selectedWeapon = button.dataset.weapon;
       // 시작 방에서만 무기를 바꿀 수 있으므로 선택 시 최대 체력으로 시작한다.
       const sword = selectedWeapon === "칼";
+      const bow = selectedWeapon === "활";
       playerHealth.value = sword ? 7 : healthSlots;
+      attackDamageDisplay.textContent = basicDamage();
       playerHealth.bar.setAttribute("aria-valuemax", String(playerHealth.value));
       renderHealth(playerHealth);
       document.getElementById("skill-controls").hidden = !hasSkill();
       document.getElementById("skill-name").textContent = sword
-        ? "검기 (피해 2배)" : "창 던지기 (피해 3)";
+        ? "검기 (피해 2배)" : bow ? "관통 화살 (피해 1 · 3초)" : "창 던지기 (피해 3)";
       if (hasSkill()) playerHealth.bar.setAttribute("data-skill", "ready");
       else playerHealth.bar.removeAttribute("data-skill");
       placePlayer();
@@ -943,7 +959,7 @@
     const landingRange = 3;
     let thrownSpear = null;
     const pickupHint = document.getElementById("pickup-hint");
-    const skillCooldown = 5000;
+    const skillCooldown = () => selectedWeapon === "활" ? 3000 : 5000;
     let skillReadyAt = 0;
     const cooldownLabel = document.getElementById("skill-cooldown");
     const swing = document.createElement("div");
@@ -988,7 +1004,7 @@
     });
 
     // 준비, 당기기, 조준, 발사, 복귀 순으로 재생한다.
-    function drawBow(age) {
+    function drawBow(age, now) {
       const progress = age / attack.timing.duration;
       const column = progress < 0.15 ? 0 : progress < 0.32 ? 1 :
         progress < 0.52 ? 2 : progress < 0.75 ? 3 : 4;
@@ -996,16 +1012,21 @@
       if (column < 3 || attack.released) return;
       attack.released = true;
       const element = document.createElement("div");
-      element.className = "bow-arrow";
+      const piercing = attack.skill;
+      const stats = piercing ? piercingArrow : basicArrow;
+      if (piercing) startSkillCooldown(now);
+      element.className = piercing ? "bow-arrow piercing" : "bow-arrow";
       element.setAttribute("aria-hidden", "true");
-      element.style.width = `${0.85 / columns * 100}%`;
-      element.style.height = `${0.23 / rows * 100}%`;
+      element.style.width = `${(piercing ? 1.15 : 0.85) / columns * 100}%`;
+      element.style.height = `${(piercing ? 0.32 : 0.23) / rows * 100}%`;
       element.style.setProperty("--angle", `${attack.angle}rad`);
       element.style.setProperty("--arrow-color", attack.tier.core);
       room.append(element);
       arrows.push({
         element, x: playerPosition.x, y: playerPosition.y,
-        dx: attack.dx, dy: attack.dy, damage: attack.tier.damage, hit: new Set(),
+        startX: playerPosition.x, startY: playerPosition.y,
+        dx: attack.dx, dy: attack.dy, hit: new Set(),
+        piercing, traveled: 0, range: stats.range, damage: stats.damage,
       });
     }
 
@@ -1013,12 +1034,14 @@
     function updateArrows(seconds, now) {
       for (let i = arrows.length - 1; i >= 0; i--) {
         const arrow = arrows[i];
-        const step = 11 * seconds;
+        const step = Math.min(11 * seconds, arrow.range - arrow.traveled);
         const x = arrow.x + arrow.dx * step;
         const y = arrow.y + arrow.dy * step;
         const wall = dungeon[Math.floor(y)]?.[Math.floor(x)] !== ".";
-        if (!wall) hitSegment(arrow, step, now, true);
-        if (wall || arrow.hit.size || !remainingEnemies) {
+        // 관통 화살도 같은 몬스터에게는 한 번만 피해를 준다.
+        if (!wall) hitSegment(arrow, step, now, !arrow.piercing);
+        arrow.traveled += step;
+        if (wall || arrow.traveled >= arrow.range || (!arrow.piercing && arrow.hit.size) || !remainingEnemies) {
           arrow.element.remove();
           arrows.splice(i, 1);
           continue;
@@ -1063,7 +1086,7 @@
     }
 
     function startSkillCooldown(now) {
-      skillReadyAt = now + skillCooldown;
+      skillReadyAt = now + skillCooldown();
       playerHealth.bar.setAttribute("data-skill", "charging");
     }
 
@@ -1478,7 +1501,7 @@
           if (attack.skill) drawThrow(age, now);
           else drawThrust(age, now);
         } else if (attack.weapon === "활") {
-          drawBow(age);
+          drawBow(age, now);
         } else {
           drawSword(age, now);
         }
@@ -1492,7 +1515,7 @@
       }
       if (skillReadyAt) {
         const remaining = Math.max(0, skillReadyAt - now);
-        const charge = 1 - remaining / skillCooldown;
+        const charge = 1 - remaining / skillCooldown();
         playerHealth.bar.style.setProperty("--charge", `${charge * 100}%`);
         const secondsLeft = Math.ceil(remaining / 1000);
         const label = secondsLeft > 0 ? `${secondsLeft}초 남음` : thrownSpear ? "회수 필요" : "준비 완료";
