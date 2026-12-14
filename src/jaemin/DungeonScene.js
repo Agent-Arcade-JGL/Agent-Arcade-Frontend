@@ -1,3 +1,4 @@
+import { createDash } from "./dash.js";
 import Phaser from "phaser";
 import { startingRoom, entranceSpawnX, stages } from "./stages.js";
 import { paintCrypt } from "./crypt.js";
@@ -31,6 +32,7 @@ function startDungeon(scene) {
   const room = document.getElementById("dungeon");
   // 방 크기에 맞춰 격자, 입구 좌표와 캐릭터 크기를 함께 변경한다.
   function renderRoom(map) {
+    dash.reset();
     dungeon = map;
     columns = map[0].length;
     rows = map.length;
@@ -84,15 +86,16 @@ function startDungeon(scene) {
   const frameCount = 4;
 
   let facing;
-  const directionsHeld = movementInput();
+  const readInput = movementInput();
+  const dash = createDash(scene, player, playerPosition, canStand, playerHealth.bar);
   function showFacing(direction) {
     facing = direction;
   }
   function placePlayer() {
-    // 위쪽 벽 근처에서도 두 막대가 화면 밖으로 잘리지 않게 한다.
+    // 위쪽 벽 근처에서도 체력과 쿨타임 막대가 화면 밖으로 잘리지 않게 한다.
     const barY = (playerPosition.y - playerHeight - 0.12) / rows * 100;
     playerHealth.bar.style.left = `${playerPosition.x / columns * 100}%`;
-    playerHealth.bar.style.top = `max(10px, calc(${barY}% - ${combat.weapon ? 6 : 0}px))`;
+    playerHealth.bar.style.top = `max(10px, calc(${barY}% - ${combat.weapon ? 12 : 6}px))`;
     player.setPosition(playerPosition.x * tileSize, playerPosition.y * tileSize);
   }
 
@@ -263,30 +266,36 @@ function startDungeon(scene) {
   function update(now, delta) {
     if (!playerHealth.value) return;
     const seconds = Math.min(delta / 1000, 0.05);
-    const directions = directionsHeld();
+    const { directions, dash: requested } = readInput();
     const dx = Number(directions.includes("right")) - Number(directions.includes("left"));
     const dy = Number(directions.includes("down")) - Number(directions.includes("up"));
 
     const oldX = playerPosition.x;
     const oldY = playerPosition.y;
-    if (dx || dy) {
-      // 시작 방에서 이동한 시간은 기록에 포함하지 않는다.
-      if (dungeon !== startingRoom) startedAt ??= now;
+    if (!dash.active && (dx || dy)) {
+      const horizontal = dx > 0 ? "right" : "left";
+      const vertical = dy > 0 ? "down" : "up";
+      // 가로·세로 입력이 동시에 있으면 두 방향을 합쳐 대각선 자세를 고른다.
+      showFacing(dx && dy ? `${vertical}-${horizontal}` : dx ? horizontal : vertical);
+    }
+    if (requested && !dash.active) dash.start(facing, now);
+    if (dungeon !== startingRoom && (dx || dy || dash.active)) startedAt ??= now;
+    if (dash.active) {
+      dash.move(delta);
+    } else if (dx || dy) {
       // 대각선 속도를 맞추고, 한 축이 벽에 막혀도 다른 축으로는 이동한다.
       const distance = speed * seconds / Math.hypot(dx, dy);
       const x = oldX + dx * distance;
       const y = oldY + dy * distance;
       if (canStand(x, oldY)) playerPosition.x = x;
       if (canStand(playerPosition.x, y)) playerPosition.y = y;
-
-      const horizontal = dx > 0 ? "right" : "left";
-      const vertical = dy > 0 ? "down" : "up";
-      // 가로·세로 입력이 동시에 있으면 두 방향을 합쳐 대각선 자세를 고른다.
-      showFacing(dx && dy ? `${vertical}-${horizontal}` : dx ? horizontal : vertical);
     }
 
     const moved = Math.hypot(playerPosition.x - oldX, playerPosition.y - oldY);
     if (combat.update(seconds, now)) {
+      walkDistance = 0;
+    } else if (dash.active) {
+      drawMotion("walk", 2, views[facing]);
       walkDistance = 0;
     } else if (moved) {
       const view = views[facing];
@@ -296,6 +305,7 @@ function startDungeon(scene) {
       walkDistance = 0;
       drawIdle();
     }
+    dash.draw(now);
     updateRoomTransition();
     updatePlayTime(now);
     if (moved) placePlayer();

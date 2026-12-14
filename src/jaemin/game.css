@@ -95,6 +95,7 @@ body {
 .health-bar .filled { background: #8ce47c; }
 .health-bar .bonus { background: #69ceff; }
 /* 스킬 게이지는 체력바에 붙여 캐릭터와 함께 이동한다. */
+.health-bar::before,
 .health-bar[data-skill]::after {
   content: "";
   position: absolute;
@@ -102,6 +103,18 @@ body {
   height: 4px;
   border: 2px solid #171c24;
   border-top: 0;
+}
+/* 대시 게이지는 무기 선택 전에도 표시한다. */
+.health-bar[data-skill]::before { top: calc(100% + 6px); }
+.health-bar::before {
+  background: #c4a4ff;
+  box-shadow: 0 2px 5px #9a72ff66;
+}
+.health-bar[data-dash="charging"]::before {
+  background: linear-gradient(to right, #9974ef var(--dash-charge), #374254 0);
+  box-shadow: none;
+}
+.health-bar[data-skill]::after {
   background: linear-gradient(to right, #65dfff var(--charge, 100%), #374254 0);
 }
 .health-bar[data-skill="ready"]::after {
