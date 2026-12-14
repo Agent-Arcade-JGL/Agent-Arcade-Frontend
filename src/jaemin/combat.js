@@ -23,6 +23,7 @@ export function createCombat({
   const pickupHint = document.getElementById("pickup-hint");
   const skillCooldown = () => weapons[selectedWeapon].cooldown;
   let skillReadyAt = 0;
+  const skillBar = document.getElementById("skill-bar");
   const cooldownLabel = document.getElementById("skill-cooldown");
   const swing = document.createElement("div");
   swing.className = "sword-swing";
@@ -154,7 +155,7 @@ export function createCombat({
 
   function startSkillCooldown(now) {
     skillReadyAt = now + skillCooldown();
-    playerHealth.bar.setAttribute("data-skill", "charging");
+    skillBar.setAttribute("data-skill", "charging");
   }
 
   function launchWave(now) {
@@ -199,7 +200,7 @@ export function createCombat({
     dummy.element.animate([
       { rotate: "0deg" }, { rotate: "12deg" }, { rotate: "-7deg" }, { rotate: "0deg" },
     ], { duration: 260 });
-    stageStatus.textContent = `${selectedWeapon} 명중 · 피해 ${strike.damage} · 오른쪽 아치로 입장`;
+    stageStatus.textContent = `${selectedWeapon} 명중 · 피해 ${strike.damage}`;
   }
 
   // 준비 → 빠르게 뻗기 → 짧게 멈추기 → 회수. 창은 캐릭터 손에 붙어 있다.
@@ -260,8 +261,8 @@ export function createCombat({
         thrownSpear = null;
         pickupHint.textContent = "";
         if (!skillReadyAt) {
-          playerHealth.bar.setAttribute("data-skill", "ready");
-          cooldownLabel.textContent = "준비 완료";
+          skillBar.setAttribute("data-skill", "ready");
+          cooldownLabel.textContent = "준비";
         }
         drawIdle();
       }
@@ -341,9 +342,9 @@ export function createCombat({
     thrownSpear = null;
     pickupHint.textContent = "";
     skillReadyAt = 0;
-    cooldownLabel.textContent = "준비 완료";
-    playerHealth.bar.style.setProperty("--charge", 1);
-    playerHealth.bar.setAttribute("data-skill", "ready");
+    cooldownLabel.textContent = "준비";
+    skillBar.style.setProperty("--charge", "100%");
+    skillBar.setAttribute("data-skill", "ready");
   }
 
   function update(seconds, now) {
@@ -365,13 +366,13 @@ export function createCombat({
     if (skillReadyAt) {
       const remaining = Math.max(0, skillReadyAt - now);
       const charge = 1 - remaining / skillCooldown();
-      playerHealth.bar.style.setProperty("--charge", `${charge * 100}%`);
-      const secondsLeft = Math.ceil(remaining / 1000);
-      const label = secondsLeft > 0 ? `${secondsLeft}초 남음` : thrownSpear ? "회수 필요" : "준비 완료";
+      skillBar.style.setProperty("--charge", `${charge * 100}%`);
+      const secondsLeft = Math.ceil(remaining / 100) / 10;
+      const label = secondsLeft > 0 ? `${secondsLeft.toFixed(1)}초` : thrownSpear ? "회수 필요" : "준비";
       if (cooldownLabel.textContent !== label) cooldownLabel.textContent = label;
       if (!remaining) {
         skillReadyAt = 0;
-        if (!thrownSpear) playerHealth.bar.setAttribute("data-skill", "ready");
+        if (!thrownSpear) skillBar.setAttribute("data-skill", "ready");
       }
     }
     updateWave(seconds, now);

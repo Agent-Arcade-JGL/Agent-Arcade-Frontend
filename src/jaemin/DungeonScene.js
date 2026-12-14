@@ -2,6 +2,7 @@ import { createDash } from "./dash.js";
 import Phaser from "phaser";
 import { startingRoom, entranceSpawnX, stages } from "./stages.js";
 import { paintCrypt } from "./crypt.js";
+import { initHud, showStage } from "./hud.js";
 import { createHealth, renderHealth } from "./health.js";
 import { movementInput } from "./input.js";
 import { createCombat } from "./combat.js";
@@ -23,6 +24,7 @@ export class DungeonScene extends Phaser.Scene {
 }
 
 function startDungeon(scene) {
+  initHud();
   let stageIndex = -1;
   let dungeon = startingRoom;
   let columns = dungeon[0].length;
@@ -82,20 +84,16 @@ function startDungeon(scene) {
     element.style.left = `${x / columns * 100}%`;
     element.style.top = `${y / rows * 100}%`;
   }
-  const playerHealth = createHealth(room, "플레이어 체력");
+  const playerHealth = createHealth();
   const frameCount = 4;
 
   let facing;
   const readInput = movementInput();
-  const dash = createDash(scene, player, playerPosition, canStand, playerHealth.bar);
+  const dash = createDash(scene, player, playerPosition, canStand);
   function showFacing(direction) {
     facing = direction;
   }
   function placePlayer() {
-    // 위쪽 벽 근처에서도 체력과 쿨타임 막대가 화면 밖으로 잘리지 않게 한다.
-    const barY = (playerPosition.y - playerHeight - 0.12) / rows * 100;
-    playerHealth.bar.style.left = `${playerPosition.x / columns * 100}%`;
-    playerHealth.bar.style.top = `max(10px, calc(${barY}% - ${combat.weapon ? 12 : 6}px))`;
     player.setPosition(playerPosition.x * tileSize, playerPosition.y * tileSize);
   }
 
@@ -114,10 +112,7 @@ function startDungeon(scene) {
   const stageStatus = document.getElementById("stage-status");
   const attackInterval = document.getElementById("attack-interval");
   const attackDamageDisplay = document.getElementById("attack-damage");
-  const stageTitle = document.getElementById("stage-title");
-  const stageGuide = document.getElementById("stage-guide");
   let startedAt = null;
-  const stats = document.querySelector(".dungeon-stats");
   // 입장 전까지는 선택을 바꿀 수 있고, 입장 후에는 장착 상태를 유지한다.
   const weaponButtons = [...room.querySelectorAll("[data-weapon]")];
   const equippedWeapon = document.getElementById("equipped-weapon");
@@ -136,8 +131,10 @@ function startDungeon(scene) {
     const weapon = weapons[combat.weapon];
     attackInterval.textContent = `${weapon.interval / 1000}초`;
     attackDamageDisplay.textContent = combat.attackStats(false).damage;
-    document.getElementById("skill-name").textContent =
-      `${weapon.name} (피해 ${combat.attackStats(true).damage} · ${weapon.cooldown / 1000}초)`;
+    const name = document.getElementById("skill-name");
+    name.textContent = weapon.name;
+    name.title = `피해 ${combat.attackStats(true).damage} · 재사용 ${weapon.cooldown / 1000}초`;
+    document.getElementById("weapon-stats").hidden = false;
   }
 
   function selectWeapon(button) {
@@ -145,19 +142,19 @@ function startDungeon(scene) {
     if (combat.weapon === button.dataset.weapon) return;
     combat.equip(button.dataset.weapon);
     // 시작 방에서만 무기를 바꿀 수 있으므로 선택 시 최대 체력으로 시작한다.
-    playerHealth.value = weapons[combat.weapon].health;
+    const weapon = weapons[combat.weapon];
+    playerHealth.max = playerHealth.value = weapon.health;
+    dash.setCapacity(weapon.dashCharges);
+    document.getElementById("weapon-slot").replaceChildren(button.querySelector("svg").cloneNode(true));
     updateWeaponInfo();
-    playerHealth.bar.setAttribute("aria-valuemax", String(playerHealth.value));
     renderHealth(playerHealth);
-    document.getElementById("skill-controls").hidden = !combat.weapon;
-    playerHealth.bar.setAttribute("data-skill", "ready");
     placePlayer();
     drawIdle();
     for (const option of weaponButtons) {
       option.setAttribute("aria-pressed", String(option === button));
     }
     equippedWeapon.textContent = combat.weapon;
-    stageStatus.textContent = `${combat.weapon} 선택 완료 · 오른쪽 아치로 들어가세요.`;
+    stageStatus.textContent = "";
   }
 
   weaponButtons.forEach(button => {
@@ -169,12 +166,10 @@ function startDungeon(scene) {
     if (button) selectWeapon(button);
   });
 
-  // 전투 정보를 숨기고 시작 타일에서 입구를 바라보며 시작한다.
+  // 시작 타일에서 입구를 바라보며 시작한다.
   function startAtEntrance() {
     renderRoom(startingRoom);
-    stats.style.display = "none";
-    stageTitle.textContent = "스테이지 0 · 던전 입구";
-    stageGuide.textContent = "무기 선택 (1·2·3) · 아래쪽 허수아비로 연습하세요. 칼과 창은 가까이서 사용하세요.";
+    showStage(0);
     room.setAttribute("aria-label", "스테이지 0. 왼쪽에 무기 선택대, 아래쪽에 허수아비 세 개, 오른쪽 중앙에 던전 입구가 있습니다.");
     playerPosition.x = entranceSpawnX;
     playerPosition.y = gateY + 0.7; // 발을 타일 아래 경계에서 0.3칸 위에 둔다.
@@ -193,7 +188,6 @@ function startDungeon(scene) {
     combat.equip(combat.weapon);
     for (const dummy of dummies) dummy.element.remove();
     dummies.length = 0;
-    stats.style.display = "";
     enterStage(0);
   }
 
@@ -204,14 +198,9 @@ function startDungeon(scene) {
     const stage = stages[index];
     renderRoom(stage.map);
     placeInhabitants(scene, enemies, index);
-    const role = stage.role ? ` 〔${stage.role}〕` : "";
-    stageTitle.textContent = document.title = `스테이지 ${index + 1} · ${stage.name}${role}`;
+    showStage(index + 1);
     room.setAttribute("aria-label", `${stage.name}, 21×17 ${stage.role ? "일대일 결투장" : "지하 묘실"}`);
     stageStatus.textContent = "";
-    stageGuide.textContent = index === stages.length - 1
-      ? "마지막 결투장입니다. 왼쪽 통로로 돌아갈 수 있습니다."
-      : index === 0 ? "오른쪽 통로가 다음 방으로 이어집니다."
-      : "왼쪽은 이전 방, 오른쪽은 다음 방으로 이어집니다.";
     const startX = stage.role ? 4.5 : 1.5;
     playerPosition.x = returning ? columns - startX : startX;
     playerPosition.y = gateY + (stage.role ? 0.5 : 0.7);

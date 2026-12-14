@@ -8,15 +8,25 @@
 </head>
 <body>
   <main class="dungeon-screen">
-    <h1 id="stage-title">스테이지 0 · 던전 입구</h1>
-    <p class="dungeon-controls"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 또는 방향키로 이동 · <kbd>Space</kbd> 대시 <span id="dash-cooldown">준비 완료</span> · 왼쪽 클릭으로 기본 공격<span id="skill-controls" hidden> · 오른쪽 클릭으로 <span id="skill-name"></span> ( <span id="skill-cooldown">준비 완료</span>)<strong id="pickup-hint" role="status"></strong></span></p>
-    <div class="dungeon-stats">
-      <span>장착 무기 <strong id="equipped-weapon"></strong></span>
-      <span>최소 공격 간격 <strong id="attack-interval"></strong></span>
-      <span><span id="play-time-label">플레이 시간</span> <strong id="play-time">00:00</strong></span>
-      <span>공격 단계 <strong id="attack-tier">1</strong> · 데미지 <strong id="attack-damage">1</strong></span>
-    </div>
+    <header class="hud" aria-label="던전 현황">
+      <ol id="route" aria-label="스테이지 순서"></ol>
+      <div class="loot">
+        <div><i data-icon="coin"></i>골드<b id="gold">0</b></div>
+        <div><i data-icon="gem"></i>경험치<b id="xp">0</b></div>
+        <div><i data-icon="skull"></i>누적 킬<b id="kills">0</b></div>
+      </div>
+      <div class="equipment">
+        <div><div class="slot" id="weapon-slot"></div><span id="equipped-weapon">무기</span></div>
+        <div><div class="slot" aria-label="속성 미장착"></div>속성</div>
+      </div>
+      <div class="meters">
+        <div><i data-icon="heart"></i>체력<div id="hp" class="track" role="meter" aria-label="체력" aria-valuemin="0"></div><b id="hp-text"></b></div>
+        <div><i data-icon="skill"></i><span id="skill-name">스킬</span><div id="skill-bar" class="track"></div><b id="skill-cooldown">—</b></div>
+        <div><i data-icon="dash"></i>대시<div id="dash-bar" class="track"></div><b id="dash-cooldown"></b></div>
+      </div>
+    </header>
     <div id="dungeon" role="region" aria-label="던전 입구">
+      <h1 id="stage-title">입구</h1>
       <div id="game-layer" aria-hidden="true"></div>
       <div class="weapon-rack" role="group" aria-label="무기 선택">
         <button type="button" data-weapon="칼" aria-pressed="false">
@@ -48,7 +58,12 @@
         </button>
       </div>
     </div>
-    <p class="stage-guide" id="stage-guide">오른쪽 통로로 이동하세요.</p>
+    <div class="info-line">
+      <span id="stage-name">던전 입구</span>
+      <span id="weapon-stats" hidden>공격 간격 <b id="attack-interval"></b> · 피해 <b id="attack-damage"></b></span>
+      <time id="play-time">00:00</time>
+    </div>
+    <strong id="pickup-hint" role="status"></strong>
     <p id="stage-status" role="status"></p>
   </main>
 

@@ -10,33 +10,6 @@ body {
   background: radial-gradient(ellipse at center, #1b2734, #101721 75%);
 }
 
-/* 좁은 화면에서도 조작 안내와 전투 정보가 줄바꿈되도록 한다. */
-.dungeon-screen {
-  width: min(100%, 600px);
-  color: #e6edf2;
-  font: 14px/1.5 system-ui, sans-serif;
-}
-.dungeon-screen h1 { margin: 0 0 4px; font-size: 1.4rem; }
-.dungeon-controls, .stage-guide { margin: 6px 0; color: #d0dae2; }
-.dungeon-controls kbd {
-  padding: 1px 4px;
-  border: 1px solid #667788;
-  border-radius: 3px;
-}
-.dungeon-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
-  margin: 8px 0;
-  padding: 8px 10px;
-  background: #263342;
-  border-radius: 6px;
-  font-variant-numeric: tabular-nums;
-}
-#stage-status { margin: 6px 0 0; color: #aee69b; }
-
-.dungeon-screen:has(.crypt) { width: min(100%, 840px, max(480px, calc((100dvh - 225px) * 21 / 17))); }
-#dungeon:has(.crypt) { width: 100%; }
 .crypt { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
 #dungeon .passage { background: #151522; box-shadow: inset 0 0 0 2px #a79974; }
 .passage::after, .exit-gate.open::after {
@@ -49,7 +22,7 @@ body {
   position: relative;
   display: grid;
   /* 화면이 좁으면 던전의 너비도 줄인다. */
-  width: min(100%, 600px);
+  width: 100%;
   overflow: hidden;
   border-radius: 8px;
   background: #202a23;
@@ -79,48 +52,6 @@ body {
   image-rendering: pixelated;
 }
 /* 캐릭터 머리 위에 체력을 다섯 칸으로 표시한다. */
-.health-bar {
-  position: absolute;
-  z-index: 3;
-  display: flex;
-  width: 8%;
-  height: 5px;
-  gap: 2px;
-  padding: 2px;
-  background: #171c24;
-  transform: translate(-50%, -100%);
-  pointer-events: none;
-}
-.health-bar span { flex: 1; background: #596064; }
-.health-bar .filled { background: #8ce47c; }
-.health-bar .bonus { background: #69ceff; }
-/* 스킬 게이지는 체력바에 붙여 캐릭터와 함께 이동한다. */
-.health-bar::before,
-.health-bar[data-skill]::after {
-  content: "";
-  position: absolute;
-  inset: 100% 0 auto;
-  height: 4px;
-  border: 2px solid #171c24;
-  border-top: 0;
-}
-/* 대시 게이지는 무기 선택 전에도 표시한다. */
-.health-bar[data-skill]::before { top: calc(100% + 6px); }
-.health-bar::before {
-  background: #c4a4ff;
-  box-shadow: 0 2px 5px #9a72ff66;
-}
-.health-bar[data-dash="charging"]::before {
-  background: linear-gradient(to right, #9974ef var(--dash-charge), #374254 0);
-  box-shadow: none;
-}
-.health-bar[data-skill]::after {
-  background: linear-gradient(to right, #65dfff var(--charge, 100%), #374254 0);
-}
-.health-bar[data-skill="ready"]::after {
-  background: #ffda70;
-  box-shadow: 0 2px 5px #ffca5366;
-}
 .bow-arrow.piercing {
   background: linear-gradient(90deg, #579bff, #67efff 55%, white);
 }
@@ -210,7 +141,7 @@ body {
   box-shadow: inset 0 0 0 2px #e0be70, inset 0 0 12px #8fb8da77;
 }
 /* 시작 방은 이끼 없는 회색 석재로 통일한다. */
-#dungeon.starting-room { width: min(100%, 520px); }
+
 .starting-room .tile {
   background: #575963;
   box-shadow: inset 0 0 0 1px #444650;
@@ -283,7 +214,8 @@ body {
   border: 2px solid #9295a0;
   border-radius: 5px;
   box-shadow: 0 3px #242630, inset 0 0 0 2px #444958;
-  font: bold clamp(10px, 2.6vw, 14px) sans-serif;
+  font: bold clamp(10px, 2.6vw, 14px) system-ui, sans-serif;
+  font-family: inherit;
 }
 .weapon-rack svg { height: 95%; width: 100%; }
 .weapon-rack button:hover, .weapon-rack button:focus-visible { border-color: white; }

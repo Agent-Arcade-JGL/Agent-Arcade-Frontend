@@ -6,14 +6,23 @@ const duration = 150;
 const cooldown = 2000;
 const fadeTime = 280;
 
-export function createDash(scene, player, position, canStand, bar) {
+export function createDash(scene, player, position, canStand) {
+  const bar = document.getElementById("dash-bar");
   const label = document.getElementById("dash-cooldown");
   const ghosts = [0x9985eb, 0xac9aff, 0xacaeff, 0xc1d8ff].map(color => ({
     color,
     sprite: scene.add.image(0, 0, "walk").setVisible(false),
     born: 0,
   }));
-  let readyAt = 0;
+  let capacity = 1;
+  let fullAt = 0;
+
+  function setCapacity(count) {
+    capacity = count;
+    bar.classList.toggle("double", count === 2);
+    fullAt = 0;
+  }
+
   let active = false;
   let dx, dy, traveled, elapsed;
   let nextGhost = ghosts.length;
@@ -26,8 +35,9 @@ export function createDash(scene, player, position, canStand, bar) {
   }
 
   function start(facing, now) {
-    if (now < readyAt) return;
-    readyAt = now + cooldown;
+    // 충전 중인 칸의 남은 시간 뒤에 다음 칸의 2초를 더한다.
+    if (fullAt - now > (capacity - 1) * cooldown) return;
+    fullAt = Math.max(fullAt, now) + cooldown;
     nextGhost = 0;
     const x = Number(facing.includes("right")) - Number(facing.includes("left"));
     const y = Number(facing.includes("down")) - Number(facing.includes("up"));
@@ -58,13 +68,16 @@ export function createDash(scene, player, position, canStand, bar) {
   }
 
   function draw(now) {
-    const left = Math.max(0, readyAt - now);
-    if (left > 0 || bar.dataset.dash === "charging") {
-      bar.style.setProperty("--dash-charge", (1 - left / cooldown) * 100 + "%");
-      bar.dataset.dash = left > 0 ? "charging" : "ready";
+    const left = Math.max(0, fullAt - now);
+    const available = capacity - Math.ceil(left / cooldown);
+    const next = left - (capacity - available - 1) * cooldown;
+    const count = capacity === 2 ? `${available}/2` : "";
+    const text = left ? `${count} ${(Math.ceil(next / 100) / 10).toFixed(1)}초`.trim()
+                      : count || "준비";
+    if (left || label.textContent !== text) {
+      bar.style.setProperty("--charge", (1 - left / (capacity * cooldown)) * 100 + "%");
+      bar.dataset.available = available;
     }
-    const remaining = Math.ceil(left / 100);
-    const text = remaining > 0 ? (remaining / 10).toFixed(1) + "초" : "준비 완료";
     if (label.textContent !== text) label.textContent = text;
 
     player.setRotation(active ? dx * .23 : 0);
@@ -87,5 +100,5 @@ export function createDash(scene, player, position, canStand, bar) {
     }
   }
 
-  return { start, move, draw, reset, get active() { return active; } };
+  return { setCapacity, start, move, draw, reset, get active() { return active; } };
 }

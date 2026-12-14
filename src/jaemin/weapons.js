@@ -12,17 +12,17 @@ export const attackTiers = [
 // 사거리는 타일, 투사체 속도는 초당 타일, 재사용 대기시간은 밀리초 단위다.
 export const weapons = {
   칼: {
-    health: 7, interval: 450, cooldown: 5000, name: "검기",
+    health: 150, dashCharges: 1, interval: 450, cooldown: 5000, name: "검기",
     basic: { damage: 1, range: 1.2, knockback: 0.4 },
     skill: { damage: 2, range: 2.5, knockback: 0.8, speed: 8 },
   },
   창: {
-    health: 6, interval: 700, cooldown: 5000, name: "창 던지기",
+    health: 125, dashCharges: 1, interval: 700, cooldown: 5000, name: "창 던지기",
     basic: { damage: 1.5, range: 2, knockback: 0.5 },
     skill: { damage: 3, range: 4, knockback: 0.7, speed: 10 },
   },
   활: {
-    health: 5, interval: 300, cooldown: 4000, name: "관통 화살",
+    health: 100, dashCharges: 2, interval: 300, cooldown: 4000, name: "관통 화살",
     basic: { damage: 0.6, range: 4, knockback: 0.1, speed: 12 },
     skill: { damage: 1.5, range: 6, knockback: 0.3, speed: 12 },
   },
