@@ -1,0 +1,1256 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>잿빛 지하묘</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 1rem;
+      color: #eee9d9;
+      background: radial-gradient(ellipse at 50% 0, #27352d, #101413 72%);
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+
+    main { width: min(100%, 42rem); }
+
+    h1 {
+      margin: 0 0 .75rem;
+      font-size: clamp(1.75rem, 5vw, 2.75rem);
+      line-height: 1.2;
+    }
+
+    .controls-hint { margin: .75rem 0 0; color: #b8c0b5; }
+
+    .experience-slots {
+      display: grid;
+      grid-template-columns: repeat(10, 1fr);
+      gap: .25rem;
+      max-width: 20rem;
+      margin-top: .3rem;
+    }
+
+    .experience-slot {
+      height: .65rem;
+      border: 1px solid #52606a;
+      border-radius: .15rem;
+      background: #202a32;
+    }
+
+    .experience-slot.is-filled { background: #61bcff; }
+
+    /* 지도에서 정한 열 수에 맞춰 정사각형 타일을 위에서 아래로 배치합니다. */
+    .room {
+      --room-padding: .375rem;
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+      padding: var(--room-padding);
+      border: 1px solid #4a564e;
+      border-radius: .5rem;
+      background: #171e1a;
+    }
+
+    .tile { aspect-ratio: 1; }
+
+    .floor {
+      border: 1px solid #26302a;
+      background: #333f36;
+    }
+
+    .floor:nth-child(even) { background: #2e3a32; }
+
+    .wall {
+      border: 1px solid #222c26;
+      background: linear-gradient(#4b584e 0 10%, #3d4940 10% 75%, #28322b 75%);
+    }
+
+    .door {
+      display: grid;
+      place-items: center;
+      border: 1px solid #261c12;
+      background:
+        linear-gradient(transparent 58%, #b78a53 58% 68%, transparent 68%),
+        repeating-linear-gradient(90deg, #775334 0 25%, #65462d 25% 50%);
+      box-shadow: inset 0 0 0 2px #a17c4c;
+    }
+
+    .door::after {
+      width: 12%;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: #eac485;
+      content: "";
+    }
+
+    /* 기준 요소를 한 타일 크기로 맞추면 100%만큼 움직일 때 정확히 한 칸 이동합니다. */
+    .actor-anchor {
+      position: absolute;
+      top: var(--room-padding);
+      left: var(--room-padding);
+      width: calc((100% - 2 * var(--room-padding)) / var(--columns));
+      aspect-ratio: 1;
+      border: 1px solid transparent;
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    .player-anchor {
+      z-index: 2;
+      will-change: transform;
+    }
+
+    .player {
+      position: absolute;
+      inset: 5%;
+    }
+
+    .player-anchor.is-dashing::before {
+      position: absolute;
+      inset: 18% -42%;
+      background: linear-gradient(90deg, transparent 3%, #2670ffb0 38%, #69ddff 69%, #f0feff 92%);
+      clip-path: polygon(0 48%, 49% 37%, 22% 22%, 71% 23%, 61% 7%, 94% 31%, 100% 50%, 94% 68%, 62% 93%, 72% 75%, 25% 77%, 49% 61%);
+      transform: rotate(var(--dash-angle)) translateX(-35%);
+      content: "";
+    }
+
+    .player-anchor.is-dashing::after {
+      position: absolute;
+      inset: 6%;
+      border: 2px solid #b3f5ff;
+      border-radius: 50%;
+      box-shadow: 0 0 .8rem #56cfff, inset 0 0 .45rem #56cfff;
+      animation: dash-burst var(--dash-duration) ease-out both;
+      content: "";
+    }
+
+    @keyframes dash-burst {
+      from { transform: scale(.55); opacity: .95; }
+      to { transform: scale(1.75); opacity: 0; }
+    }
+
+    .player-anchor.is-dashing .player {
+      filter: brightness(1.5) drop-shadow(0 0 .3rem #71dfff);
+    }
+
+    .dash-afterimage {
+      opacity: 0;
+      filter: grayscale(1) brightness(1.5) sepia(1) hue-rotate(145deg) saturate(4)
+        drop-shadow(0 0 .35rem #65e7ff);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .player-anchor.is-dashing::before { display: none; }
+      .player-anchor.is-dashing::after { animation: none; }
+    }
+
+    .player::before {
+      position: absolute;
+      inset: 55% 22% 0;
+      border: 1px solid #302340;
+      border-radius: 45% 45% 25% 25%;
+      background: #8060b1;
+      box-shadow: 0 2px #202722;
+      content: "";
+    }
+
+    .player-hood {
+      position: absolute;
+      inset: 0 12% 24%;
+      border: 1px solid #302340;
+      border-radius: 50% 50% 42% 42%;
+      background: #a688df;
+    }
+
+    .player-face {
+      position: absolute;
+      inset: 21% 12% 10%;
+      border-radius: 46%;
+      background: #ffdea8;
+    }
+
+    .player-eye {
+      position: absolute;
+      top: 24%;
+      width: 29%;
+      height: 39%;
+      border-radius: 50%;
+      background: radial-gradient(circle at 52% 52%, #302339 0 30%, #fff8e8 38%);
+    }
+
+    .player-eye:first-child { left: 14%; }
+    .player-eye:last-child { right: 14%; }
+
+    .player-face::after {
+      position: absolute;
+      inset: 65% 40% 9%;
+      border-radius: 50%;
+      background: #663746;
+      content: "";
+    }
+
+    .player::after {
+      position: absolute;
+      inset: 10% 4% 64% 79%;
+      transform: rotate(20deg);
+      border-radius: 65% 0 65% 65%;
+      background: #a2e7fa;
+      content: "";
+    }
+
+    .monster {
+      position: absolute;
+      inset: 5% 8%;
+    }
+
+    .monster::before,
+    .monster::after {
+      position: absolute;
+      top: 0;
+      width: 36%;
+      height: 45%;
+      background: #f0a093;
+      clip-path: polygon(0 0, 100% 68%, 20% 100%);
+      content: "";
+    }
+
+    .monster::before { left: 4%; }
+    .monster::after { right: 4%; transform: scaleX(-1); }
+
+    .monster-face {
+      position: absolute;
+      inset: 22% 0 0;
+      z-index: 1;
+      border: 1px solid #43182a;
+      border-radius: 48% 48% 40% 40%;
+      background: linear-gradient(#e27287, #a73a5b);
+      box-shadow: 0 2px #261c24;
+    }
+
+    .monster-eye {
+      position: absolute;
+      top: 27%;
+      width: 29%;
+      height: 27%;
+      border-radius: 32% 18% 60% 58%;
+      background: radial-gradient(ellipse at center, #451b29 0 26%, #ffe0a0 35%);
+    }
+
+    .monster-eye:first-child { left: 15%; transform: rotate(18deg); }
+    .monster-eye:nth-child(2) { right: 15%; transform: rotate(-18deg); }
+
+    .monster-mouth {
+      position: absolute;
+      inset: 59% 23% 12%;
+      border-radius: 30% 30% 55% 55%;
+      background: #401829;
+    }
+
+    .monster-mouth::before,
+    .monster-mouth::after {
+      position: absolute;
+      top: 0;
+      width: 27%;
+      height: 66%;
+      background: #fff4d4;
+      clip-path: polygon(0 0, 100% 0, 50% 100%);
+      content: "";
+    }
+
+    .monster-mouth::before { left: 14%; }
+    .monster-mouth::after { right: 14%; }
+
+    .monster-caster .monster-face {
+      border-color: #331b56;
+      background: linear-gradient(#bd94ed, #6240a2);
+    }
+
+    .monster-caster .monster-eye { background: #9df6ff; }
+    .monster-caster .monster-mouth { inset: 61% 38% 12%; border-radius: 50%; }
+    .monster-heavy .monster { inset: 0; }
+
+    .monster-heavy .monster-face {
+      border: 3px solid #503420;
+      border-radius: 30% 30% 24% 24%;
+      background: linear-gradient(#f5b273, #9a5030);
+    }
+
+    .caster-attack .attack-warning {
+      border-color: #d6acff;
+      background: #8556d56b;
+      box-shadow: 0 0 .4rem #a06cff;
+    }
+
+    .heavy-attack .attack-warning { border-color: #ff7351; background: #ce462e6b; }
+    .heavy-attack .attack-swipe { inset: -42%; }
+    .heavy-attack .attack-swipe::before {
+      inset: 20% 14%;
+      border: .2rem solid #ff8c56;
+      border-radius: 50%;
+      background: radial-gradient(ellipse, #ffe3a980, #d3412b44 65%, transparent 70%);
+      clip-path: none;
+    }
+    .heavy-attack .attack-swipe::after { content: none; }
+
+    .monster-projectile { z-index: 3; }
+    .monster-projectile::before {
+      position: absolute;
+      inset: 34%;
+      border-radius: 50%;
+      background: radial-gradient(circle, #fff 8%, #c89aff 45%, #763ce4 75%);
+      box-shadow: 0 0 .65rem #b671ff;
+      content: "";
+    }
+
+    .actor-health-bar {
+      position: absolute;
+      z-index: 2;
+      top: -.32rem;
+      left: 8%;
+      width: 84%;
+      height: .38rem;
+      appearance: none;
+      overflow: hidden;
+      border: 1px solid #241219;
+      border-radius: .2rem;
+      background: #341a24;
+    }
+
+    .actor-health-bar::-webkit-progress-bar { background: #341a24; }
+    .actor-health-bar::-webkit-progress-value { background: #ff596b; }
+    .actor-health-bar::-moz-progress-bar { background: #ff596b; }
+    .player-health-bar { background: #162940; }
+    .player-health-bar::-webkit-progress-bar { background: #162940; }
+    .player-health-bar::-webkit-progress-value { background: #52bcff; }
+    .player-health-bar::-moz-progress-bar { background: #52bcff; }
+    .monster-emerging .actor-health-bar { visibility: hidden; }
+
+    .room { cursor: crosshair; }
+
+    .monster-emerging::before {
+      position: absolute;
+      inset: 1%;
+      border: 2px solid #ff5638;
+      border-radius: 50%;
+      background: radial-gradient(circle, #130616 28%, transparent 64%),
+        repeating-conic-gradient(#e33343 0deg 20deg, #ff9a47 24deg, #45132d 46deg 60deg);
+      box-shadow: 0 0 .7rem #e53247, inset 0 0 .4rem #ec352d;
+      animation: infernal-portal var(--emergence-duration) ease-out both;
+      content: "";
+    }
+
+    @keyframes infernal-portal {
+      0% { transform: scale(.15) rotate(-60deg); opacity: 0; }
+      26% { transform: scale(1.12) rotate(0deg); opacity: 1; }
+      72% { transform: scale(1) rotate(42deg); opacity: 1; }
+      100% { transform: scale(.45) rotate(65deg); opacity: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .monster-emerging::before { animation: none; }
+    }
+
+    .attack-effect { z-index: 3; }
+
+    .experience-orb::before {
+      position: absolute;
+      inset: 32%;
+      border-radius: 50%;
+      background: radial-gradient(circle at 36% 30%, #e3faff, #57beff 48%, #1e52b7);
+      box-shadow: 0 0 .55rem #3caaff;
+      content: "";
+    }
+
+    .attack-warning {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      border: 2px solid #ffd183;
+      border-radius: .25rem;
+      background: repeating-linear-gradient(135deg, #ff9f3b52 0 5px, #ff9f3b24 5px 10px);
+      box-shadow: 0 0 .35rem #ff9f3b78;
+    }
+
+    .monster.is-winding-up {
+      transform: scale(1.17, .81);
+      filter: brightness(1.42);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .monster.is-winding-up { transform: none; }
+    }
+
+    .attack-swipe {
+      position: absolute;
+      inset: -16%;
+      opacity: 0;
+      filter: drop-shadow(0 0 .25rem #ff973e);
+    }
+
+    .attack-swipe::before,
+    .attack-swipe::after {
+      position: absolute;
+      content: "";
+    }
+
+    .attack-swipe.is-thrust::before {
+      clip-path: polygon(0 46%, 71% 40%, 71% 29%, 100% 50%, 71% 71%, 71% 60%, 0 54%);
+    }
+
+    .attack-swipe::before {
+      inset: 0;
+      background: linear-gradient(90deg, #f58a3d, #ffdc80 55%, #fff9da 76%, #ffbd5d);
+      clip-path: polygon(24% 2%, 58% 12%, 79% 29%, 89% 50%, 79% 71%, 58% 88%, 24% 98%, 47% 78%, 63% 60%, 68% 50%, 63% 40%, 47% 22%);
+    }
+
+    .attack-swipe::after {
+      inset: 25% 0 25% 61%;
+      background: #fff7c2;
+      clip-path: polygon(50% 0, 59% 39%, 100% 50%, 59% 61%, 50% 100%, 41% 61%, 0 50%, 41% 39%);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>잿빛 지하묘</h1>
+    <p class="controls-hint">던전 방 <span id="room-number">1 / 5</span></p>
+    <div id="room" class="room" role="img" aria-label="북쪽 중앙에 문이 있고, 모험가와 뿔 달린 작은 몬스터가 있는 돌 던전 방"></div>
+    <p class="controls-hint">WASD로 이동하고, 스페이스바로 대시해 공격을 피하세요. 던전 안을 왼쪽 클릭하면 베기, 반대 베기, 찌르기가 이어집니다.</p>
+    <p class="controls-hint" role="status">남은 몬스터 <span id="monster-count">0</span></p>
+    <p class="controls-hint">생성 종료까지 <span id="room-timer" role="timer">1:00</span> · <span id="room-status" role="status">몬스터 생성 중</span></p>
+    <p class="controls-hint" role="status">경험치 <span id="experience-count">0 / 10</span></p>
+    <div id="experience-slots" class="experience-slots" aria-hidden="true"></div>
+  </main>
+
+  <template id="player-template">
+    <div class="actor-anchor player-anchor">
+      <div class="player">
+        <div class="player-hood">
+          <div class="player-face">
+            <span class="player-eye"></span>
+            <span class="player-eye"></span>
+          </div>
+        </div>
+      </div>
+      <progress class="actor-health-bar player-health-bar" aria-label="플레이어 체력"></progress>
+    </div>
+  </template>
+
+  <template id="monster-template">
+    <div class="actor-anchor">
+      <div class="monster">
+        <div class="monster-face">
+          <span class="monster-eye"></span>
+          <span class="monster-eye"></span>
+          <span class="monster-mouth"></span>
+        </div>
+      </div>
+      <progress class="actor-health-bar" aria-label="몬스터 체력"></progress>
+    </div>
+  </template>
+
+  <script>
+    'use strict';
+
+    // 배열의 한 줄은 지도의 가로 한 줄이고, 문자 하나는 타일 한 칸입니다.
+    // 위치는 roomMap[y][x]로 읽습니다. x와 y는 왼쪽 위에서 0부터 시작합니다.
+    // 모든 줄의 길이를 같게 유지하고, 문자만 바꾸면 방의 배치를 수정할 수 있습니다.
+    const roomMap = [
+      '######D######',
+      '#...........#',
+      '#..#.....#..#',
+      '#...........#',
+      '#...........#',
+      '#..#.....#..#',
+      '#...........#',
+      '#...........#',
+      '#############',
+    ];
+
+    // 지도 기호에 대응하는 CSS 클래스를 한곳에서 관리합니다.
+    const tileTypes = { '#': 'wall', '.': 'floor', D: 'wall' };
+    const room = document.getElementById('room');
+    const roomNumberStatus = document.getElementById('room-number');
+    const stageRoomCount = 5;
+    let roomNumber = 1;
+    let roomCleared = false;
+    const exitY = roomMap.findIndex((row) => row.includes('D'));
+    const exitX = roomMap[exitY].indexOf('D');
+    let exitTile;
+    room.style.setProperty('--columns', roomMap[0].length);
+
+    // 바깥 반복문은 행을, 안쪽 반복문은 그 행의 칸을 순회합니다.
+    // 지도 데이터를 읽어 화면 요소를 만드는 과정을 렌더링이라고 합니다.
+    for (const row of roomMap) {
+      for (const symbol of row) {
+        const tile = document.createElement('div');
+        tile.classList.add('tile', tileTypes[symbol]);
+        if (symbol === 'D') exitTile = tile;
+        room.append(tile);
+      }
+    }
+
+    function isFloor(x, y) {
+      const symbol = roomMap[y]?.[x];
+      return symbol === '.' || (symbol === 'D' && roomCleared && roomNumber < stageRoomCount);
+    }
+
+    const playerStart = { x: 6, y: 7 };
+    const playerPosition = { ...playerStart };
+    if (!isFloor(playerPosition.x, playerPosition.y)) {
+      throw new Error('캐릭터 시작 위치는 바닥 타일이어야 합니다.');
+    }
+
+    const playerTemplate = document.getElementById('player-template');
+    const playerAnchor = playerTemplate.content.firstElementChild.cloneNode(true);
+    const playerSprite = playerAnchor.firstElementChild;
+    room.append(playerAnchor);
+    renderPlayer();
+
+    const monsterTemplate = document.getElementById('monster-template');
+    const monsters = [];
+    const projectiles = [];
+    const spawnPoints = [{ x: 8, y: 3 }, { x: 2, y: 2 }, { x: 10, y: 6 }, { x: 2, y: 6 }];
+    const roomDurationMs = 60000;
+    const spawnIntervalMs = 5000;
+    const monsterEmergenceMs = 720;
+    const roomTimer = document.getElementById('room-timer');
+    const roomStatus = document.getElementById('room-status');
+    const monsterCount = document.getElementById('monster-count');
+    let nextSpawnMs = 0;
+    let spawningFinished = false;
+
+    function createAttackEffect() {
+      const anchor = document.createElement('div');
+      anchor.classList.add('actor-anchor', 'attack-effect');
+      anchor.setAttribute('aria-hidden', 'true');
+      const swipe = document.createElement('div');
+      swipe.classList.add('attack-swipe');
+      anchor.append(swipe);
+      room.append(anchor);
+      return { anchor, swipe };
+    }
+
+    const { anchor: playerAttackEffect, swipe: playerAttackSwipe } = createAttackEffect();
+
+    function spawnMonster(frameTime) {
+      const spawnIndex = nextSpawnMs / spawnIntervalMs;
+      const point = spawnPoints[spawnIndex % spawnPoints.length];
+      const anchor = monsterTemplate.content.firstElementChild.cloneNode(true);
+      const effect = createAttackEffect();
+      const lineup = roomLineups[roomNumber - 1];
+      const type = lineup[spawnIndex % lineup.length];
+      const profile = monsterProfiles[type];
+      anchor.classList.add(`monster-${type}`);
+      effect.anchor.classList.add(`${type}-attack`);
+      const warning = document.createElement('div');
+      warning.classList.add('attack-warning');
+      warning.hidden = true;
+      effect.anchor.append(warning);
+      const healthBar = anchor.querySelector('.actor-health-bar');
+      healthBar.max = profile.hp;
+      healthBar.value = profile.hp;
+      const monster = {
+        position: { ...point }, anchor, sprite: anchor.firstElementChild, effect, warning, healthBar,
+        hp: profile.hp, type, profile, state: 'scout', patrolIndex: spawnIndex % patrolRoute.length,
+        attackCooldownMs: 0, emergesAt: frameTime + monsterEmergenceMs,
+      };
+      monsters.push(monster);
+      renderActor(anchor, point.x, point.y);
+      room.append(anchor);
+      anchor.style.setProperty('--emergence-duration', `${monsterEmergenceMs}ms`);
+      anchor.classList.add('monster-emerging');
+      const keyframes = reducedMotion.matches ? [{ opacity: 0 }, { opacity: 1 }] : [
+        { transform: 'scale(.12)', opacity: 0 },
+        { transform: 'scale(.12)', opacity: 0, offset: 0.26 },
+        { transform: 'scale(.8)', opacity: 0.85, offset: 0.6, filter: 'drop-shadow(0 0 .3rem #e83f4a)' },
+        { transform: 'scale(1)', opacity: 1, filter: 'none' },
+      ];
+      monster.sprite.animate(keyframes, { duration: monsterEmergenceMs, easing: 'linear' });
+    }
+
+    function updateSpawns(frameTime) {
+      const elapsed = frameTime - roomStartTime;
+      // 시작 즉시 한 마리를 배치하고, 60초 경계에서는 추가 생성하지 않습니다.
+      while (nextSpawnMs < roomDurationMs && nextSpawnMs <= elapsed) {
+        spawnMonster(frameTime);
+        nextSpawnMs += spawnIntervalMs;
+      }
+      const seconds = Math.ceil(Math.max(0, roomDurationMs - elapsed) / 1000);
+      const timerText = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+      if (roomTimer.textContent !== timerText) roomTimer.textContent = timerText;
+      if (!spawningFinished && elapsed >= roomDurationMs) {
+        spawningFinished = true;
+        roomStatus.textContent = '남은 몬스터를 처치하세요';
+      }
+    }
+
+    const patrolRoute = [{ x: 10, y: 3 }, { x: 10, y: 6 }, { x: 7, y: 6 }, { x: 7, y: 3 }];
+    const scoutSpeed = 1.5;
+    const chaseSpeed = 4;
+    const detectionRange = 4;
+    const disengageRange = 5;
+    const attackRange = 1.2;
+    const attackHalfWidth = 0.43;
+    const attackWindupMs = 300;
+    const attackIntervalMs = 900;
+    const knockbackDistance = 0.9;
+    const knockbackDurationMs = 200;
+    const maxHealth = 6;
+    const monsterMaxHealth = 100;
+    const monsterProfiles = {
+      basic: { hp: monsterMaxHealth, speed: chaseSpeed, reach: attackRange, width: attackHalfWidth,
+        windup: attackWindupMs, interval: attackIntervalMs, damage: 1 },
+      caster: { hp: 80, speed: 2.8, reach: 4, width: 0.16, windup: 620, interval: 1600, damage: 1 },
+      heavy: { hp: 160, speed: 2.3, reach: 1.65, width: 0.86, windup: 720, interval: 1700, damage: 2 },
+    };
+    const roomLineups = [
+      ['basic'],
+      ['basic', 'caster', 'basic'],
+      ['basic', 'caster', 'heavy', 'basic'],
+      ['caster', 'heavy', 'basic', 'caster'],
+      ['heavy', 'caster', 'heavy', 'caster'],
+    ];
+    const projectileSpeed = 5;
+    const experienceCapacity = 10;
+    const orbPickupRange = 0.36;
+    const orbMagnetDelayMs = 250;
+    const orbMagnetSpeed = 7;
+    const playerAttackDamage = 20;
+    const playerAttackRange = 1.5;
+    const comboWindowMs = 700;
+    const playerAttackCooldownMs = 300;
+    const playerHealthBar = playerAnchor.querySelector('.player-health-bar');
+    playerHealthBar.max = maxHealth;
+    playerHealthBar.value = maxHealth;
+    const experienceCount = document.getElementById('experience-count');
+    const experienceSlots = document.getElementById('experience-slots');
+    for (let index = 0; index < experienceCapacity; index += 1) {
+      const slot = document.createElement('span');
+      slot.classList.add('experience-slot');
+      experienceSlots.append(slot);
+    }
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let health = maxHealth;
+    let experience = 0;
+    const experienceOrbs = [];
+    let knockback;
+    let comboStep = 0;
+    let lastPlayerAttackAt = -Infinity;
+    let playerAttackAnimations = [];
+
+    const movementByKey = new Map([
+      ['w', { dx: 0, dy: -1 }],
+      ['s', { dx: 0, dy: 1 }],
+      ['a', { dx: -1, dy: 0 }],
+      ['d', { dx: 1, dy: 0 }],
+    ]);
+
+    const heldKeys = new Set();
+    const playerSpeed = 6; // 초당 타일 수
+    const movementResponseMs = 40;
+    const actorHalfSize = 0.28;
+    const wallGap = 0.0001;
+    const maxFrameElapsedMs = 50;
+    const stopSpeed = 0.02;
+    const velocity = { x: 0, y: 0 };
+    const dashDurationMs = 180;
+    const dashCooldownMs = 900;
+    const dashDistance = 1.65;
+    const dashAfterimageSpacing = 0.38;
+    const dashAfterimageDurationMs = 420;
+    let facing = { x: 0, y: -1 };
+    let dash;
+    let nextDashAt = 0;
+    let queuedKey;
+    let roomStartTime = performance.now();
+    let previousFrameTime = roomStartTime;
+
+    function getInputDirection() {
+      const activeKeys = new Set(heldKeys);
+      if (queuedKey) activeKeys.add(queuedKey);
+      queuedKey = undefined;
+
+      let dx = 0;
+      let dy = 0;
+      for (const key of activeKeys) {
+        const movement = movementByKey.get(key);
+        // Set은 누른 순서대로 순회하므로 각 축에서 마지막 입력이 우선합니다.
+        if (movement.dx !== 0) dx = movement.dx;
+        if (movement.dy !== 0) dy = movement.dy;
+      }
+      const length = Math.hypot(dx, dy) || 1;
+      return { x: dx / length, y: dy / length };
+    }
+
+    function moveAlongAxis(position, axis, displacement) {
+      if (displacement === 0) return true;
+
+      const next = position[axis] + displacement;
+      const direction = Math.sign(displacement);
+      const otherAxis = axis === 'x' ? 'y' : 'x';
+      // 좌표 0은 첫 타일의 중심이므로, 타일 경계 기준으로 바꾸려면 0.5를 더합니다.
+      const frontTile = Math.floor(next + 0.5 + direction * actorHalfSize);
+      const crossCenter = position[otherAxis] + 0.5;
+      const crossStart = Math.floor(crossCenter - actorHalfSize);
+      const crossEnd = Math.floor(crossCenter + actorHalfSize);
+      const canMove = axis === 'x'
+        ? isFloor(frontTile, crossStart) && isFloor(frontTile, crossEnd)
+        : isFloor(crossStart, frontTile) && isFloor(crossEnd, frontTile);
+
+      if (canMove) {
+        position[axis] = next;
+        return true;
+      }
+
+      // 막힌 축만 벽 경계에 맞춰 멈추면, 열린 축으로 벽을 따라 이동할 수 있습니다.
+      const wallEdge = direction > 0 ? frontTile : frontTile + 1;
+      position[axis] = wallEdge - 0.5 - direction * (actorHalfSize + wallGap);
+      return false;
+    }
+
+    function renderActor(anchor, x, y) {
+      anchor.style.transform = `translate3d(${x * 100}%, ${y * 100}%, 0)`;
+    }
+
+    function renderPlayer() {
+      renderActor(playerAnchor, playerPosition.x, playerPosition.y);
+    }
+
+    function tileOf(position) {
+      return { x: Math.round(position.x), y: Math.round(position.y) };
+    }
+
+    function sameTile(a, b) {
+      return a.x === b.x && a.y === b.y;
+    }
+
+    function findNextWaypoint(start, goal) {
+      const queue = [{ ...start, firstStep: null }];
+      const keyOf = ({ x, y }) => y * roomMap[0].length + x;
+      const visited = new Set([keyOf(start)]);
+
+      // 가까운 칸부터 탐색해 목표로 가는 최단 경로의 첫 칸을 고릅니다.
+      for (let index = 0; index < queue.length; index += 1) {
+        const tile = queue[index];
+        for (const { dx, dy } of movementByKey.values()) {
+          const next = { x: tile.x + dx, y: tile.y + dy };
+          if (!isFloor(next.x, next.y) || visited.has(keyOf(next))) continue;
+          const firstStep = tile.firstStep ?? next;
+          if (sameTile(next, goal)) return firstStep;
+          visited.add(keyOf(next));
+          queue.push({ ...next, firstStep });
+        }
+      }
+    }
+
+    function moveMonsterToward(monster, target, maxDistance) {
+      if (!monster.waypoint) {
+        const start = tileOf(monster.position);
+        const goal = tileOf(target);
+        if (!sameTile(start, goal)) monster.waypoint = findNextWaypoint(start, goal);
+        if (!monster.waypoint && !sameTile(start, goal)) return;
+      }
+
+      const destination = monster.waypoint ?? target;
+      const dx = destination.x - monster.position.x;
+      const dy = destination.y - monster.position.y;
+      const distance = Math.hypot(dx, dy);
+      const fraction = distance > maxDistance ? maxDistance / distance : 1;
+      const movedX = moveAlongAxis(monster.position, 'x', dx * fraction);
+      const movedY = moveAlongAxis(monster.position, 'y', dy * fraction);
+      if (fraction === 1 && movedX && movedY) monster.waypoint = undefined;
+    }
+
+    function getMonsterState(monster, distance, hasOpenAttack) {
+      if (monster.pendingAttack || (distance <= monster.profile.reach && hasOpenAttack)) return 'attack';
+      const range = monster.state === 'scout' ? detectionRange : disengageRange;
+      return distance <= range ? 'chase' : 'scout';
+    }
+
+    function beginMonsterAttack(monster, distance) {
+      const dx = distance === 0 ? 0 : (playerPosition.x - monster.position.x) / distance;
+      const dy = distance === 0 ? 1 : (playerPosition.y - monster.position.y) / distance;
+      const { reach, width, windup, interval } = monster.profile;
+      monster.pendingAttack = { dx, dy, remainingMs: windup };
+      monster.attackCooldownMs = interval;
+
+      // 예고 표시와 실제 판정에 같은 사거리와 폭을 사용합니다.
+      renderActor(monster.effect.anchor, monster.position.x + dx * reach / 2,
+        monster.position.y + dy * reach / 2);
+      monster.warning.style.width = `${reach * 100}%`;
+      monster.warning.style.height = `${width * 200}%`;
+      monster.warning.style.transform = `translate(-50%, -50%) rotate(${Math.atan2(dy, dx)}rad)`;
+      monster.warning.hidden = false;
+      monster.sprite.classList.add('is-winding-up');
+    }
+
+    function playPlayerAttackMotion(dx, dy, combo) {
+      const aim = Math.atan2(dy, dx);
+      const angle = `rotate(${aim}rad)`;
+      const thrust = combo === 3;
+      const sweep = reducedMotion.matches || thrust ? 0 : (combo === 1 ? 0.85 : -0.85);
+      const swipeAnimation = playerAttackSwipe.animate([
+        { transform: `rotate(${aim - sweep}rad) scale(${reducedMotion.matches || thrust ? 1 : 0.8})`, opacity: 0 },
+        { transform: angle, opacity: 1, offset: 0.18 },
+        { transform: `rotate(${aim + sweep}rad)`, opacity: 1, offset: 0.55 },
+        { transform: `rotate(${aim + sweep}rad)`, opacity: 0 },
+      ], { duration: 400, easing: 'ease-out' });
+
+      const rest = { transform: 'none', filter: 'brightness(1)' };
+      const strike = {
+        offset: 0.24,
+        transform: reducedMotion.matches ? 'none' : `translate(${dx * (thrust ? 68 : 50)}%, ${dy * (thrust ? 68 : 50)}%) scale(1.12)`,
+        filter: 'brightness(1.34)',
+      };
+      return [swipeAnimation, playerSprite.animate([rest, strike, rest], { duration: 260, easing: 'ease-out' })];
+    }
+
+    function playMonsterAttackMotion(monster, dx, dy) {
+      const angle = `rotate(${Math.atan2(dy, dx)}rad)`;
+      const heavy = monster.type === 'heavy';
+      monster.effect.swipe.animate([
+        { transform: `${angle} scale(${reducedMotion.matches ? 1 : 0.8})`, opacity: 0 },
+        { transform: angle, opacity: 1, offset: 0.18 },
+        { transform: angle, opacity: 1, offset: 0.55 },
+        { transform: heavy && !reducedMotion.matches ? `${angle} scale(1.3)` : angle, opacity: 0 },
+      ], { duration: 340, easing: 'ease-out' });
+
+      const rest = { transform: 'none', filter: 'brightness(1)' };
+      const strike = {
+        offset: 0.24,
+        transform: reducedMotion.matches ? 'none' : heavy ? 'scale(1.25, .72)'
+          : `translate(${dx * 50}%, ${dy * 50}%) scale(1.12)`,
+        filter: 'brightness(1.34)',
+      };
+      monster.sprite.animate([rest, strike, rest], { duration: 260, easing: 'ease-out' });
+    }
+
+    function playHitMotion(sprite) {
+      const rest = { transform: 'none', filter: 'brightness(1)' };
+      const flinch = {
+        offset: 0.24,
+        transform: reducedMotion.matches ? 'none' : 'scale(0.88)',
+        filter: 'brightness(1.55)',
+      };
+
+      sprite.animate([rest, flinch, rest], { duration: 260, easing: 'ease-out' });
+    }
+
+    function hitPlayer(dx, dy, damage) {
+      knockback = { dx, dy, elapsed: 0 };
+      velocity.x = 0;
+      velocity.y = 0;
+      const flash = 'brightness(1.5) drop-shadow(0 0 .65rem #ff3344)';
+      playerSprite.animate([
+        { filter: flash, transform: reducedMotion.matches ? 'none' : 'scale(1.16, .71)' },
+        { filter: 'brightness(1.2)', transform: reducedMotion.matches ? 'none' : 'scale(.9, 1.08)', offset: .35 },
+        { filter: 'none', transform: 'none' },
+      ], { duration: 290, easing: 'ease-out' });
+      room.animate([
+        { transform: `translate(${dx * 6}px, ${dy * 6}px)` },
+        { transform: `translate(${-dx * 4}px, ${-dy * 4}px)`, offset: .25 },
+        { transform: `translate(${dx * 2}px, ${dy * 2}px)`, offset: .55 },
+        { transform: 'none' },
+      ], { duration: 300, easing: 'ease-out' });
+      navigator.vibrate?.(70);
+      health = Math.max(0, health - damage);
+      playerHealthBar.value = health;
+      if (health === 0) roomStatus.textContent = '패배 · 새로고침으로 다시 시작';
+    }
+
+    function updateMonsterAttack(monster, elapsed, distance, hasOpenAttack) {
+      if (!monster.pendingAttack) {
+        if (monster.attackCooldownMs === 0) beginMonsterAttack(monster, distance);
+        return;
+      }
+
+      monster.pendingAttack.remainingMs -= elapsed;
+      if (monster.pendingAttack.remainingMs > 0) return;
+
+      const { dx, dy } = monster.pendingAttack;
+      monster.pendingAttack = undefined;
+      monster.warning.hidden = true;
+      monster.sprite.classList.remove('is-winding-up');
+      if (monster.type === 'caster') {
+        launchProjectile(monster, dx, dy);
+        monster.sprite.animate([{ filter: 'brightness(1.65)' }, { filter: 'none' }], 220);
+        return;
+      }
+      playMonsterAttackMotion(monster, dx, dy);
+
+      // 조준 방향은 예고 때 고정하고, 타격 순간의 플레이어 위치만 검사합니다.
+      const offsetX = playerPosition.x - monster.position.x;
+      const offsetY = playerPosition.y - monster.position.y;
+      const forward = offsetX * dx + offsetY * dy;
+      const sideways = offsetY * dx - offsetX * dy;
+      const { reach, width, damage } = monster.profile;
+      const hit = !dash && hasOpenAttack && forward >= 0 && forward <= reach && Math.abs(sideways) <= width;
+      if (hit) hitPlayer(dx, dy, damage);
+    }
+
+    function hasClearShot(start, end) {
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) * 8));
+      for (let step = 1; step <= steps; step += 1) {
+        const fraction = step / steps;
+        if (!isFloor(Math.round(start.x + dx * fraction), Math.round(start.y + dy * fraction))) return false;
+      }
+      return true;
+    }
+
+    function launchProjectile(monster, dx, dy) {
+      const anchor = document.createElement('div');
+      anchor.classList.add('actor-anchor', 'monster-projectile');
+      room.append(anchor);
+      const projectile = { ...monster.position, dx, dy, anchor, remaining: monster.profile.reach,
+        damage: monster.profile.damage };
+      projectiles.push(projectile);
+      renderActor(anchor, projectile.x, projectile.y);
+    }
+
+    function updateProjectiles(elapsed) {
+      for (let index = projectiles.length - 1; index >= 0; index -= 1) {
+        const shot = projectiles[index];
+        const travel = Math.min(shot.remaining, projectileSpeed * elapsed / 1000);
+        const next = { x: shot.x + shot.dx * travel, y: shot.y + shot.dy * travel };
+        const along = (playerPosition.x - shot.x) * shot.dx + (playerPosition.y - shot.y) * shot.dy;
+        const closest = Math.max(0, Math.min(travel, along));
+        const hitPoint = { x: shot.x + shot.dx * closest, y: shot.y + shot.dy * closest };
+        const hit = health > 0 && !dash && Math.hypot(playerPosition.x - hitPoint.x,
+          playerPosition.y - hitPoint.y) <= actorHalfSize + 0.12 && hasClearShot(shot, hitPoint);
+        if (hit) hitPlayer(shot.dx, shot.dy, shot.damage);
+        if (hit || !hasClearShot(shot, next) || shot.remaining <= travel) {
+          shot.anchor.remove();
+          projectiles.splice(index, 1);
+        } else {
+          Object.assign(shot, next);
+          shot.remaining -= travel;
+          renderActor(shot.anchor, shot.x, shot.y);
+        }
+      }
+    }
+
+    function updateKnockback(position, push, elapsed) {
+      const remainingBefore = 1 - push.elapsed / knockbackDurationMs;
+      push.elapsed = Math.min(push.elapsed + elapsed, knockbackDurationMs);
+      const remainingAfter = 1 - push.elapsed / knockbackDurationMs;
+      // 처음에 멀리 밀리고, 시간이 갈수록 프레임당 이동 거리가 줄어듭니다.
+      const distance = knockbackDistance * (remainingBefore ** 2 - remainingAfter ** 2);
+      if (!moveAlongAxis(position, 'x', push.dx * distance)) push.dx = 0;
+      if (!moveAlongAxis(position, 'y', push.dy * distance)) push.dy = 0;
+      const finished = remainingAfter === 0 || (push.dx === 0 && push.dy === 0);
+      return finished ? undefined : push;
+    }
+
+    function hasOpenAttackPath(monster) {
+      const playerTile = tileOf(playerPosition);
+      const monsterTile = tileOf(monster.position);
+      return isFloor(playerTile.x, monsterTile.y) && isFloor(monsterTile.x, playerTile.y);
+    }
+
+    function resetExpiredCombo(now) {
+      if (comboStep !== 0 && now - lastPlayerAttackAt > comboWindowMs) comboStep = 0;
+    }
+
+    function attackAtPointer(event) {
+      if (event.button !== 0 || health === 0 || roomCleared) return;
+      const now = performance.now();
+      if (now - lastPlayerAttackAt < playerAttackCooldownMs) return;
+
+      resetExpiredCombo(now);
+      comboStep = comboStep % 3 + 1;
+      lastPlayerAttackAt = now;
+
+      const bounds = playerAnchor.getBoundingClientRect();
+      const aimX = event.clientX - (bounds.left + bounds.width / 2);
+      const aimY = event.clientY - (bounds.top + bounds.height / 2);
+      const aimLength = Math.hypot(aimX, aimY);
+      const dx = aimLength === 0 ? 0 : aimX / aimLength;
+      const dy = aimLength === 0 ? 1 : aimY / aimLength;
+
+      for (const animation of playerAttackAnimations) animation.cancel();
+      playerAttackSwipe.classList.toggle('is-thrust', comboStep === 3);
+      renderActor(playerAttackEffect, playerPosition.x + dx * playerAttackRange / 2,
+        playerPosition.y + dy * playerAttackRange / 2);
+      playerAttackAnimations = playPlayerAttackMotion(dx, dy, comboStep);
+
+      const halfWidth = comboStep === 3 ? 0.32 : 0.8;
+      let target;
+      let closestDistance = Infinity;
+      for (const monster of monsters) {
+        if (monster.hp === 0 || monster.emergesAt !== undefined) continue;
+        const offsetX = monster.position.x - playerPosition.x;
+        const offsetY = monster.position.y - playerPosition.y;
+        const distance = Math.hypot(offsetX, offsetY);
+        if (distance > playerAttackRange || distance >= closestDistance || !hasOpenAttackPath(monster)) continue;
+        const forward = offsetX * dx + offsetY * dy;
+        const sideways = offsetY * dx - offsetX * dy;
+        if (forward < 0 || Math.abs(sideways) > halfWidth) continue;
+        target = monster;
+        closestDistance = distance;
+      }
+      if (!target) return;
+
+      playHitMotion(target.sprite);
+      target.knockback = {
+        dx: closestDistance === 0 ? dx : (target.position.x - playerPosition.x) / closestDistance,
+        dy: closestDistance === 0 ? dy : (target.position.y - playerPosition.y) / closestDistance,
+        elapsed: 0,
+      };
+      target.waypoint = undefined;
+      target.pendingAttack = undefined;
+      target.warning.hidden = true;
+      target.sprite.classList.remove('is-winding-up');
+      target.hp = Math.max(0, target.hp - playerAttackDamage);
+      target.healthBar.value = target.hp;
+    }
+
+    function updateMonster(monster, elapsed) {
+      monster.attackCooldownMs = Math.max(0, monster.attackCooldownMs - elapsed);
+      const distance = Math.hypot(playerPosition.x - monster.position.x, playerPosition.y - monster.position.y);
+      const hasOpenAttack = monster.type === 'caster' ? hasClearShot(monster.position, playerPosition) : hasOpenAttackPath(monster);
+      const nextState = getMonsterState(monster, distance, hasOpenAttack);
+      monster.state = nextState;
+
+      switch (monster.state) {
+        case 'scout': {
+          const target = patrolRoute[monster.patrolIndex];
+          moveMonsterToward(monster, target, scoutSpeed * elapsed / 1000);
+          if (sameTile(monster.position, target)) monster.patrolIndex = (monster.patrolIndex + 1) % patrolRoute.length;
+          break;
+        }
+        case 'chase':
+          moveMonsterToward(monster, playerPosition, monster.profile.speed * elapsed / 1000);
+          break;
+        case 'attack':
+          updateMonsterAttack(monster, elapsed, distance, hasOpenAttack);
+          break;
+      }
+      renderActor(monster.anchor, monster.position.x, monster.position.y);
+    }
+
+    function startDash() {
+      const now = performance.now();
+      if (health === 0 || knockback || dash || now < nextDashAt) return;
+      const direction = getInputDirection();
+      if (direction.x || direction.y) facing = direction;
+      dash = { ...facing, remainingMs: dashDurationMs, lastAfterimage: { ...playerPosition } };
+      nextDashAt = now + dashCooldownMs;
+      velocity.x = 0;
+      velocity.y = 0;
+      playerAnchor.style.setProperty('--dash-angle', `${Math.atan2(dash.y, dash.x)}rad`);
+      playerAnchor.style.setProperty('--dash-duration', `${dashDurationMs}ms`);
+      playerAnchor.classList.add('is-dashing');
+      leaveDashAfterimage();
+    }
+
+    function leaveDashAfterimage() {
+      const afterimage = document.createElement('div');
+      afterimage.classList.add('actor-anchor', 'dash-afterimage');
+      afterimage.setAttribute('aria-hidden', 'true');
+      afterimage.append(playerSprite.cloneNode(true));
+      renderActor(afterimage, playerPosition.x, playerPosition.y);
+      room.append(afterimage);
+      const fade = afterimage.animate([
+        { opacity: 0.85 }, { opacity: 0.65, offset: 0.3 }, { opacity: 0 },
+      ], { duration: dashAfterimageDurationMs, easing: 'ease-out' });
+      fade.onfinish = () => afterimage.remove();
+    }
+
+    function updateDash(elapsed) {
+      const duration = Math.min(elapsed, dash.remainingMs);
+      const distance = dashDistance * duration / dashDurationMs;
+      if (!moveAlongAxis(playerPosition, 'x', dash.x * distance)) dash.x = 0;
+      if (!moveAlongAxis(playerPosition, 'y', dash.y * distance)) dash.y = 0;
+      const last = dash.lastAfterimage;
+      if (Math.hypot(playerPosition.x - last.x, playerPosition.y - last.y) >= dashAfterimageSpacing) {
+        leaveDashAfterimage();
+        dash.lastAfterimage = { ...playerPosition };
+      }
+      dash.remainingMs -= duration;
+      if (dash.remainingMs === 0 || (!dash.x && !dash.y)) {
+        dash = undefined;
+        playerAnchor.classList.remove('is-dashing');
+      }
+    }
+
+    function updatePlayerMovement(elapsed) {
+      const direction = getInputDirection();
+      if (direction.x || direction.y) facing = direction;
+      const response = 1 - Math.exp(-elapsed / movementResponseMs);
+      const seconds = elapsed / 1000;
+      for (const axis of ['x', 'y']) {
+        const targetSpeed = direction[axis] * playerSpeed;
+        const previousSpeed = velocity[axis];
+        velocity[axis] += (targetSpeed - previousSpeed) * response;
+        if (targetSpeed === 0 && Math.abs(velocity[axis]) < stopSpeed) velocity[axis] = 0;
+        const displacement = (previousSpeed + velocity[axis]) * seconds / 2;
+        if (!moveAlongAxis(playerPosition, axis, displacement)) velocity[axis] = 0;
+      }
+    }
+
+    function animateGame(frameTime) {
+      resetExpiredCombo(frameTime);
+      // 프레임이 오래 지연된 뒤 한꺼번에 이동하는 거리를 제한합니다.
+      const elapsed = Math.max(0, Math.min(frameTime - previousFrameTime, maxFrameElapsedMs));
+      previousFrameTime = frameTime;
+      if (elapsed === 0) {
+        requestAnimationFrame(animateGame);
+        return;
+      }
+
+      if (knockback) knockback = updateKnockback(playerPosition, knockback, elapsed);
+      else if (dash) updateDash(elapsed);
+      else if (health > 0) updatePlayerMovement(elapsed);
+      renderPlayer();
+      if (health > 0 && !spawningFinished) updateSpawns(frameTime);
+      for (let index = monsters.length - 1; index >= 0; index -= 1) {
+        const monster = monsters[index];
+        if (monster.emergesAt !== undefined) {
+          if (frameTime >= monster.emergesAt) {
+            monster.emergesAt = undefined;
+            monster.anchor.classList.remove('monster-emerging');
+          }
+          continue;
+        }
+        if (monster.knockback) {
+          monster.knockback = updateKnockback(monster.position, monster.knockback, elapsed);
+          renderActor(monster.anchor, monster.position.x, monster.position.y);
+          if (!monster.knockback && monster.hp === 0) {
+            dropExperienceOrb(monster.position);
+            monster.anchor.remove();
+            monster.effect.anchor.remove();
+            monsters.splice(index, 1);
+          }
+        } else if (health > 0) {
+          updateMonster(monster, elapsed);
+        }
+      }
+
+      const livingCount = monsters.filter((monster) => monster.hp > 0).length;
+      if (monsterCount.textContent !== String(livingCount)) monsterCount.textContent = livingCount;
+      if (health > 0 && spawningFinished && monsters.length === 0 && !roomCleared) {
+        roomCleared = true;
+        for (const projectile of projectiles) projectile.anchor.remove();
+        projectiles.length = 0;
+        if (roomNumber < stageRoomCount) {
+          exitTile.classList.replace('wall', 'door');
+          roomStatus.textContent = '방 클리어! 북쪽 문으로 이동하세요';
+        } else {
+          roomStatus.textContent = '스테이지 클리어!';
+        }
+      }
+      if (health > 0) {
+        updateProjectiles(elapsed);
+        updateExperienceOrbs(elapsed);
+        const atExit = Math.round(playerPosition.x) === exitX && Math.round(playerPosition.y) === exitY;
+        if (roomCleared && roomNumber < stageRoomCount && atExit) enterNextRoom(frameTime);
+      }
+      if (health > 0 || knockback || monsters.some((monster) => monster.knockback)) {
+        requestAnimationFrame(animateGame);
+      }
+    }
+
+    function enterNextRoom(frameTime) {
+      // 출구로 먼저 들어가도 클리어 보상을 다음 방으로 가져갑니다.
+      while (experienceOrbs.length > 0) collectExperienceOrb(experienceOrbs.length - 1);
+      roomNumber += 1;
+      roomNumberStatus.textContent = `${roomNumber} / ${stageRoomCount}`;
+      roomCleared = false;
+      spawningFinished = false;
+      nextSpawnMs = 0;
+      roomStartTime = frameTime;
+      exitTile.classList.replace('door', 'wall');
+      roomStatus.textContent = '몬스터 생성 중';
+      Object.assign(playerPosition, playerStart);
+      velocity.x = 0;
+      velocity.y = 0;
+      dash = undefined;
+      playerAnchor.classList.remove('is-dashing');
+      comboStep = 0;
+      renderPlayer();
+      updateSpawns(frameTime);
+      monsterCount.textContent = monsters.length;
+    }
+
+    function dropExperienceOrb(position) {
+      const anchor = document.createElement('div');
+      anchor.classList.add('actor-anchor', 'experience-orb');
+      room.append(anchor);
+      experienceOrbs.push({ ...position, anchor, ageMs: 0 });
+      renderActor(anchor, position.x, position.y);
+    }
+
+    function collectExperienceOrb(index) {
+      experience = Math.min(experience + 1, experienceCapacity);
+      experienceCount.textContent = `${experience} / ${experienceCapacity}`;
+      experienceSlots.children[experience - 1].classList.add('is-filled');
+      experienceOrbs[index].anchor.remove();
+      experienceOrbs.splice(index, 1);
+    }
+
+    function updateExperienceOrbs(elapsed) {
+      for (let index = experienceOrbs.length - 1; index >= 0; index -= 1) {
+        const orb = experienceOrbs[index];
+        const dx = playerPosition.x - orb.x;
+        const dy = playerPosition.y - orb.y;
+        const distance = Math.hypot(dx, dy);
+        orb.ageMs += elapsed;
+
+        const pull = roomCleared && orb.ageMs >= orbMagnetDelayMs
+          ? orbMagnetSpeed * elapsed / 1000 : 0;
+        if (distance <= orbPickupRange + pull) {
+          collectExperienceOrb(index);
+        } else if (pull > 0) {
+          orb.x += dx / distance * pull;
+          orb.y += dy / distance * pull;
+          renderActor(orb.anchor, orb.x, orb.y);
+        }
+      }
+    }
+
+    room.addEventListener('click', attackAtPointer);
+
+    document.addEventListener('keydown', (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.code === 'Space') {
+        event.preventDefault();
+        if (!event.repeat) startDash();
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (!movementByKey.has(key)) return;
+
+      event.preventDefault();
+      if (event.repeat) return;
+
+      heldKeys.add(key);
+      // 화면을 그리기 전에 키를 떼도 짧은 입력을 한 번 반영합니다.
+      queuedKey = key;
+    });
+
+    document.addEventListener('keyup', (event) => {
+      heldKeys.delete(event.key.toLowerCase());
+    });
+
+    window.addEventListener('blur', () => {
+      heldKeys.clear();
+      queuedKey = undefined;
+      velocity.x = 0;
+      velocity.y = 0;
+    });
+
+    updateSpawns(roomStartTime);
+    monsterCount.textContent = monsters.length;
+    requestAnimationFrame(animateGame);
+  </script>
+</body>
+</html>
