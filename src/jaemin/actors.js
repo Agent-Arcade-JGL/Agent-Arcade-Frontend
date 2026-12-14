@@ -1,43 +1,59 @@
+import necromancerUrl from "./assets/bosses/necromancer-hover.png";
+import rosterUrl from "./assets/monsters/skeleton-roster.png";
 import { inhabitants } from "./stages.js";
 
 export const tileSize = 64;
 export const playerHeight = 1.2;
+const bossHeight = 2.2;
+const necromancerHeight = 3.5;
 const sheets = {
   walk: [128, 128], "walk-diagonal": [128, 128], attack: [208, 128],
   unarmed: [128, 128], "spear-walk": [320, 352], "spear-attack": [320, 352],
   "bow-walk": [192, 192], "bow-attack": [192, 192],
 };
-const monsters = {
-  검사: "skeleton-swordsman", 방패병: "skeleton-guard", 창병: "skeleton-spearman",
-  궁수: "skeleton-archer", 마법사: "skeleton-mage", 기사단장: "skeleton-commander",
-  분신: "smiling-knight-side",
+// 시트의 각 프레임 [왼쪽, 위, 너비, 높이, 발 중심 X]. 01-2는 검사 외형만 다르다.
+const skeletonFrames = {
+  검사:       [60,  80, 326, 312, 236],
+  검사01_2:   [504, 40, 326, 352, 680],
+  방패병:     [940, 26, 316, 368, 1085],
+  창병:       [1336, 24, 380, 370, 1552],
+  궁수:       [70, 462, 326, 372, 231],
+  마법사:     [470, 466, 384, 368, 675],
+  기사단장:   [876, 448, 442, 386, 1091],
 };
 
 export function loadActors(scene) {
   const images = import.meta.glob([
     "./assets/player/smiling-knight-*.png",
-    "./assets/monsters/skeleton-*.png",
-    "./assets/bosses/skeleton-commander.png",
-    "!./assets/monsters/skeleton-lineup.png",
     "!./assets/player/smiling-knight-back.png",
   ], { eager: true, query: "?url", import: "default" });
-  const url = name => {
-    const folder = name.startsWith("smiling-knight") ? "player"
-      : name === "skeleton-commander" ? "bosses" : "monsters";
-    return images[`./assets/${folder}/${name}.png`];
-  };
+  const url = name => images[`./assets/player/${name}.png`];
   for (const [key, [frameWidth, frameHeight]] of Object.entries(sheets)) {
     scene.load.spritesheet(key, url("smiling-knight-" + key), { frameWidth, frameHeight });
   }
-  for (const [kind, name] of Object.entries(monsters)) scene.load.image(kind, url(name));
+  scene.load.image("분신", url("smiling-knight-side"));
+  scene.load.image("네크로맨서", necromancerUrl);
+  scene.load.image("skeletons", rosterUrl);
 }
 
 export function placeInhabitants(scene, group, index) {
   group.clear(true, true);
+  const sheet = scene.textures.get("skeletons");
+  if (!sheet.has("검사")) {
+    for (const [name, [x, y, w, h]] of Object.entries(skeletonFrames)) {
+      sheet.add(name, 0, x, y, w, h);
+    }
+  }
   for (const [kind, positions] of Object.entries(inhabitants[index])) {
-    for (const [x, y] of positions) {
-      const sprite = group.create((x + .5) * tileSize, (y + .9) * tileSize, kind);
-      sprite.setOrigin(.5, 1).setScale((kind === "기사단장" ? 2.2 : playerHeight) * tileSize / sprite.height);
+    for (const [x, y, variant] of positions) {
+      const frame = variant ?? kind;
+      const bounds = skeletonFrames[frame];
+      const sprite = group.create((x + .5) * tileSize, (y + .9) * tileSize,
+        bounds ? "skeletons" : kind, bounds ? frame : undefined);
+      const foot = bounds ? (bounds[4] - bounds[0]) / bounds[2] : .5;
+      const height = kind === "네크로맨서" ? necromancerHeight
+        : kind === "기사단장" ? bossHeight : playerHeight;
+      sprite.setOrigin(foot, 1).setScale(height * tileSize / sprite.height);
       if (kind === "분신") sprite.setTintFill(0x271931);
     }
   }

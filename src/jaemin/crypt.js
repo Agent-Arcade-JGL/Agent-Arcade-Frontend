@@ -63,35 +63,60 @@ function paintFloor(stage, ctx, rect, glow, skull) {
     ring(19,4,ink,"#e0caff");
     ring(7,4,"#fbebff");
   } else if (theme === "commander") {
-    const gold="#e2b869";
-    carpet(-228,-36,456,72,"#771e35",gold);
-    for (const x of [-144,144]) {
-      // 결투장 양쪽의 문장은 서로 마주 보도록 그린다.
-      ctx.save();
-      ctx.translate(x,0);
-      ctx.scale(-Math.sign(x),1);
-      ring(24,8,"#341323",gold);
-      ring(19,8,"#771e35",gold);
-      poly([[-8,-12],[8,0],[-8,12],[-3,0]],gold);
-      ctx.restore();
-      poly([[x-15,-190],[x+15,-190],[x+15,-143],[x,-128],[x-15,-143]],"#a22c3c",gold);
-      rect(x-19,-192,38,4,gold);
-      rect(x-2,-181,4,37,gold); rect(x-10,-170,20,4,gold);
-    }
-    glow(0,0,135,"#ff791346");
-    for (const r of [96,90,73]) ring(r,12,"#291723",gold);
-    for (let i=0;i<12;i++) {
-      poly([[0,-89],[4,-82],[0,-75],[-4,-82]],gold);
-      ctx.rotate(Math.PI/6);
-    }
+    const gold = "#dfa36b";
+    carpet(-228,-33,456,66,"#531632",gold);
     for (const side of [-1,1]) {
-      ctx.save(); ctx.rotate(side*Math.PI/4);
-      poly([[0,-69],[4,-59],[4,38],[-4,38],[-4,-59]],"#bfb2a5",gold);
-      rect(-14,37,28,5,gold); rect(-3,42,6,16,gold); ctx.restore();
+      ctx.save();
+      ctx.scale(side,1);
+      for (const y of [-1,1]) {
+        ctx.save();
+        ctx.scale(1,y);
+        // 광맥은 바닥에만 그려 이동 경로를 가리지 않는다.
+        for (const [x,h] of [[69,63],[130,109]]) {
+          glow(x,h,24,"#cc26ff59");
+          poly([[x-15,h-7],[x-3,h],[x+2,h-2],[x+15,h+6]],null,"#e067f5");
+          poly([[x+1,h-2],[x+5,h-10],[x+4,h-13]],null,"#ad3ecf");
+        }
+        ctx.restore();
+      }
+      ctx.translate(152,0);
+      ring(21,10,"#351127",gold);
+      ring(17,10,"#551932",gold);
+      poly([[6,-10],[-6,0],[6,10],[2,0]],gold);
+      ctx.restore();
     }
-    poly([[-32,-31],[32,-31],[29,12],[0,38],[-29,12]],"#962b37",gold);
-    poly([[-26,-24],[26,-24],[23,10],[0,31],[-23,10]],"#471622",gold);
-    ctx.scale(3,3); skull(-5,-4,gold);
+    // 겹친 두 삼각형과 여섯 해골 인장
+    glow(0,0,132,"#ce28f753");
+    ring(94,96,"#220d31e6","#ee71bc");
+    for (const r of [90,74,61,57]) ring(r,96,null,"#bd50ab");
+    ctx.save();
+    for (let i=0;i<36;i++) {
+      rect(-1,-70,2,5,"#bc54bc");
+      rect(1,-69,2,1,i%2 ? "#ec79d1" : "#883eb2");
+      ctx.rotate(Math.PI/18);
+    }
+    ctx.rotate(-Math.PI/2);
+    for (let i=0;i<2;i++) {
+      ring(57,3,"#8d368322","#ff77ce");
+      ctx.rotate(Math.PI);
+    }
+    ctx.restore();
+    for (let i=0;i<6;i++) {
+      const a=i*Math.PI/3;
+      ctx.save();
+      ctx.translate(Math.round(82*Math.sin(a)),Math.round(-82*Math.cos(a)));
+      glow(0,0,21,"#ff45b976");
+      ring(10,16,ink,"#fe75c2");
+      skull(-5,-4,"#ff91cc");
+      ctx.restore();
+      ctx.save();
+      ctx.rotate(a+Math.PI/6);
+      poly([[0,-91],[5,-82],[0,-75],[-5,-82]],"#ff93be");
+      ctx.restore();
+    }
+    ring(18,6,"#50134e","#ec68c5");
+    glow(0,0,38,"#de36ef93");
+    skull(-5,-4,"#ffaacd");
   } else {
     carpet(-228,-26,456,52,"#501e32aa","#ac8156");
     for (const r of [50,45,32]) ring(r,64,"#242232",light);
@@ -131,22 +156,6 @@ function paintFixture(ctx, fixture, stage, rect, glow, skull) {
       poly([[4,6],[12,-1],[12,42],[4,37]],light);
       rect(8,6,8,27,ink); rect(10,10,2,14,"#e8ddff");
       rect(0,44,24,3,"#71687b");
-      break;
-    case "dais":
-      for (let i=0;i<3;i++) {
-        rect(i*5,61-i*8,120-i*10,4,"#766476");
-        rect(i*5,61-i*8,120-i*10,1,brass);
-      }
-      poly([[29,45],[29,-6],[46,2],[60,-16],[74,2],[91,-6],[91,45]],ink,brass);
-      poly([[40,40],[40,8],[60,-6],[80,8],[80,40]],"#92233e",brass);
-      for (const edge of [29,81]) {
-        rect(edge,25,10,21,"#956937"); skull(edge,22,"#ffe1a3");
-      }
-      rect(40,32,40,7,"#56142e"); rect(40,32,40,2,"#d24958");
-      for (const edge of [12,106]) {
-        rect(edge,17,3,24,brass);glow(edge,14,19,"#ff8833aa");rect(edge,10,3,8,"#fff1af");
-      }
-      skull(55,9,"#ffdd87");
       break;
   }
   ctx.restore();
@@ -214,10 +223,94 @@ export function paintCrypt(room, stage, stageIndex) {
   ctx.resetTransform();
   paintFloor(stage, ctx, rect, glow, skull);
   for (const fixture of stage.fixtures) paintFixture(ctx, fixture, stage, rect, glow, skull);
-  for (const x of [36,468]) for (const y of [42,150,258,366]) {
+  if (theme === "commander") {
+    paintThroneHall(ctx, rect, glow, skull);
+  } else for (const x of [36,468]) for (const y of [42,150,258,366]) {
     rect(x-6,y,12,10,ink); rect(x-7,y,14,3,"#b4865d");
     rect(x-4,y-8,8,8,light); rect(x-2,y-13,4,13,light);
     glow(x,y-4,60,light+"99"); rect(x-2,y-6,4,6,"#fff6cd");
   }
   room.prepend(canvas);
+}
+
+// 기존 24px 타일에 맞춘 5층 전용 벽 장식과 화로
+function paintThroneHall(ctx, rect, glow, skull) {
+  const ink = "#171020", brass = "#c18759";
+  const poly = (points,fill,stroke) => polygon(ctx,points,fill,stroke);
+  // 왕좌 구역만 어둡게 눌러 타일 줄눈과 중앙 마법진을 살린다.
+  poly([[202,25],[302,25],[321,42],[321,88],[305,104],[199,104],[183,88],[183,42]],
+    "#431b4055","#835471");
+  poly([[206,29],[298,29],[317,46],[317,86],[303,100],[201,100],[187,86],[187,46]],
+    null,"#55364e");
+  glow(252,69,49,"#9c356947");
+
+  for (const side of [-1,1]) {
+    ctx.save();
+    ctx.translate(side === 1 ? 0 : 504,0);
+    ctx.scale(side,1);
+    // 바닥에 새긴 해골 부조와 보호 문양
+    poly([[198,43],[207,34],[216,43],[216,66],[198,66]],"#2d2233","#695368");
+    rect(200,65,14,3,"#8a6d83");
+    skull(202,46,"#9e8097");
+    rect(205,57,4,6,"#705970");
+    for (const y of [73,84,95]) {
+      poly([[197,y-3],[200,y],[197,y+3],[194,y]],"#a575ac");
+      rect(202,y-1,4,2,"#744d80");
+    }
+    glow(198,79,24,"#c641e947");
+    // 왕좌 옆 독립 촛대
+    rect(172,108,14,4,ink);
+    rect(175,105,8,3,brass);
+    rect(178,87,2,18,brass);
+    rect(172,86,14,2,brass);
+    for (const dx of [-5,0,5]) {
+      const y = dx ? 81 : 77;
+      rect(179+dx,y,2,86-y,"#e3bfcb");
+      glow(180+dx,y-2,14,"#fa4fffce");
+      rect(179+dx,y-4,2,4,"#fff3ff");
+    }
+    // 해골 깃발과 사슬
+    poly([[101,15],[134,15],[134,71],[126,66],[118,84],[110,66],[101,71]],"#721737","#c35859");
+    rect(98,13,40,3,brass);
+    ctx.save();
+    ctx.translate(108,34);
+    ctx.scale(2,2);
+    skull(0,0,"#f28992");
+    ctx.restore();
+    for (let i=0;i<13;i++) {
+      const y=17+Math.round(18*Math.sin(i*Math.PI/12));
+      rect(143+i*4,y,5,3,brass);
+      rect(144+i*4,y+1,3,1,ink);
+    }
+    // 서쪽은 펼친 마도서, 동쪽은 물약
+    rect(140,81,41,5,ink);
+    rect(142,80,37,3,"#986245");
+    for (const x of [144,173]) rect(x,86,4,6,"#563343");
+    if (side === 1) {
+      for (const x of [147,160]) {
+        rect(x,68,12,12,"#e7c292");
+        for (const y of [70,73,76]) rect(x+2,y,8,1,"#945652");
+      }
+      glow(146,73,28,"#ffac5555");
+    } else {
+      for (const [x,color] of [[150,"#f69456"],[160,"#cb62ed"],[170,"#814cf8"]]) {
+        rect(x,69,3,8,color);
+        rect(x-2,73,7,7,color);
+        rect(x-1,74,2,3,"#fff5e1");
+        glow(x,75,12,color+"80");
+      }
+    }
+    for (const y of [120,307]) {
+      const x=36;
+      rect(x-11,y,22,20,ink);
+      rect(x-8,y,16,17,"#604767");
+      rect(x-6,y,3,15,"#b886a9");
+      rect(x-11,y-3,22,5,"#b18499");
+      glow(x,y-10,52,"#c727ffc4");
+      poly([[x-7,y-4],[x-9,y-16],[x-4,y-13],[x,y-26],[x+3,y-12],[x+8,y-17],[x+6,y-4]],"#f269ff");
+      rect(x-2,y-13,5,9,"#fff1ff");
+    }
+    for (const [x,y] of [[47,142],[35,362],[46,368],[55,355]]) skull(x,y,"#c9a7a1");
+    ctx.restore();
+  }
 }
