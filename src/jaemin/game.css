@@ -1,0 +1,281 @@
+/* 화면에 여유가 있으면 방을 가로·세로 중앙에 배치한다. */
+body {
+  display: grid;
+  place-items: safe center;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 9px 12px;
+  /* 방 바깥은 중앙이 밝고 가장자리가 어두운 남색으로 채운다. */
+  background: radial-gradient(ellipse at center, #1b2734, #101721 75%);
+}
+
+/* 좁은 화면에서도 조작 안내와 전투 정보가 줄바꿈되도록 한다. */
+.dungeon-screen {
+  width: min(100%, 600px);
+  color: #e6edf2;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+.dungeon-screen h1 { margin: 0 0 4px; font-size: 1.4rem; }
+.dungeon-controls, .stage-guide { margin: 6px 0; color: #d0dae2; }
+.dungeon-controls kbd {
+  padding: 1px 4px;
+  border: 1px solid #667788;
+  border-radius: 3px;
+}
+.dungeon-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 8px 0;
+  padding: 8px 10px;
+  background: #263342;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+#stage-status { margin: 6px 0 0; color: #aee69b; }
+
+.dungeon-screen:has(.crypt) { width: min(100%, 840px, max(480px, calc((100dvh - 225px) * 21 / 17))); }
+#dungeon:has(.crypt) { width: 100%; }
+.crypt { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+#dungeon .passage { background: #151522; box-shadow: inset 0 0 0 2px #a79974; }
+.passage::after, .exit-gate.open::after {
+  content: "‹"; position: absolute; inset: 0; display: grid; place-items: center;
+  font: bold 22px/1 sans-serif; color: #ffdc96;
+}
+.exit-gate.open::after { content: "›"; }
+
+#dungeon {
+  position: relative;
+  display: grid;
+  /* 화면이 좁으면 던전의 너비도 줄인다. */
+  width: min(100%, 600px);
+  overflow: hidden;
+  border-radius: 8px;
+  background: #202a23;
+  /* 던전 아래에 그림자를 넣어 바깥 배경과 구분한다. */
+  box-shadow: 0 16px 45px #060b1280;
+}
+.tile {
+  position: relative;
+  background: #536744;
+  box-shadow: inset 0 0 0 1px #25352645;
+}
+
+.tile:nth-child(3n) { background-color: #5a6e49; }
+.tile:nth-child(7n) { background-color: #4e6241; }
+
+#game-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 2px #000b);
+}
+#game-layer canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  image-rendering: pixelated;
+}
+/* 캐릭터 머리 위에 체력을 다섯 칸으로 표시한다. */
+.health-bar {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  width: 8%;
+  height: 5px;
+  gap: 2px;
+  padding: 2px;
+  background: #171c24;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+}
+.health-bar span { flex: 1; background: #596064; }
+.health-bar .filled { background: #8ce47c; }
+.health-bar .bonus { background: #69ceff; }
+/* 스킬 게이지는 체력바에 붙여 캐릭터와 함께 이동한다. */
+.health-bar[data-skill]::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 4px;
+  border: 2px solid #171c24;
+  border-top: 0;
+  background: linear-gradient(to right, #65dfff var(--charge, 100%), #374254 0);
+}
+.health-bar[data-skill="ready"]::after {
+  background: #ffda70;
+  box-shadow: 0 2px 5px #ffca5366;
+}
+.bow-arrow.piercing {
+  background: linear-gradient(90deg, #579bff, #67efff 55%, white);
+}
+.hit-spark {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  aspect-ratio: 1;
+  background: var(--hit-color, #fff2ae);
+  clip-path: polygon(50% 0, 59% 37%, 93% 17%, 70% 46%, 100% 56%,
+    66% 63%, 82% 100%, 53% 74%, 24% 96%, 36% 65%, 0 53%, 34% 44%, 12% 13%, 43% 36%);
+  transform: translate(-50%, -50%);
+}
+
+/* 화살은 진행 방향에 맞춰 회전한다. */
+.bow-arrow {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(90deg, #f97854 22%, #ffe4ab 22% 69%, var(--arrow-color) 69%);
+  clip-path: polygon(0 12%, 18% 12%, 25% 38%, 68% 38%, 68% 0, 100% 50%, 68% 100%, 68% 62%, 25% 62%, 18% 88%, 0 88%, 7% 50%);
+  transform: translate(-50%, -50%) rotate(var(--angle));
+}
+
+/* 기본 공격의 호는 캐릭터를 중심으로 돌고 멀리 날아가지 않는다. */
+#pickup-hint { color: #ffe38c; }
+.thrown-spear {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+  aspect-ratio: 5;
+  transform: translate(-50%, -50%) rotate(var(--angle));
+  filter: drop-shadow(0 1px 1px #101521);
+}
+.thrown-spear::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #c59770 64%, #ef5252 64% 73%, #f3faff 73% 80%, #41baff 80% 90%, white 90%);
+  clip-path: polygon(0 36%, 65% 36%, 65% 12%, 73% 36%, 79% 0, 100% 50%, 79% 100%, 73% 64%, 65% 85%, 65% 64%, 0 64%);
+}
+.thrown-spear.landed {
+  transform: translate(-50%, -50%) rotate(-40deg);
+  filter: drop-shadow(0 0 4px #ffda70);
+}
+.thrown-spear.landed::after {
+  content: "";
+  position: absolute;
+  width: 65%;
+  aspect-ratio: 1;
+  left: 17.5%;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 2px dashed #ffe38c;
+  border-radius: 50%;
+}
+
+.sword-swing {
+  position: absolute;
+  z-index: 2;
+  aspect-ratio: 1;
+  pointer-events: none;
+  background: conic-gradient(from 30deg, transparent, #ffefb0 58deg, white 70deg, transparent 71deg);
+  mask-image: radial-gradient(closest-side, transparent 78%, black 96%, transparent);
+  transform: translate(-50%, -50%) rotate(var(--sweep));
+}
+
+.sword-wave {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border-right: 3px solid var(--wave-core);
+  box-shadow: inset -2px 0 var(--wave-edge);
+  filter: drop-shadow(1px 0 2px var(--wave-edge));
+  transform: translate(-50%, -50%) rotate(var(--wave-angle));
+  pointer-events: none;
+}
+
+/* 오른쪽 중앙 벽 타일을 철창 입구로 표시한다. */
+.tile.exit-gate {
+  background: repeating-linear-gradient(90deg, #8294a1 0 2px, transparent 2px 7px), #18232b;
+  box-shadow: inset 0 0 0 2px #b1c0c9;
+}
+.tile.exit-gate.open {
+  background: #263747;
+  box-shadow: inset 0 0 0 2px #e0be70, inset 0 0 12px #8fb8da77;
+}
+/* 시작 방은 이끼 없는 회색 석재로 통일한다. */
+#dungeon.starting-room { width: min(100%, 520px); }
+.starting-room .tile {
+  background: #575963;
+  box-shadow: inset 0 0 0 1px #444650;
+}
+.starting-room .tile:nth-child(3n) { background: #5c5e68; }
+.starting-room .tile.wall {
+  background: linear-gradient(#848692 10%, #61636e 10% 75%, #40424c 75%);
+  box-shadow: inset 0 0 0 1px #30313a;
+}
+.starting-room .tile.approach {
+  background: #83838a;
+  box-shadow: inset 0 0 0 1px #555661, inset 0 -4px #686973;
+}
+.starting-room .tile.exit-gate {
+  background: #171f21;
+  border-radius: 45% 45% 0 0;
+  box-shadow: inset 0 0 0 2px #333440, inset 0 0 0 5px #999aa5;
+}
+.starting-room .exit-gate::after {
+  content: "";
+  position: absolute;
+  inset: 70% 12% 0;
+  background: linear-gradient(#484951 50%, #82838c 50%);
+}
+.starting-room .torch::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 20% 35% 15%;
+  background: linear-gradient(#ff973c 30%, #ffe287 30% 55%, #302d28 55%);
+  clip-path: polygon(50% 0, 100% 35%, 100% 55%, 68% 55%, 68% 100%, 32% 100%, 32% 55%, 0 55%, 0 35%);
+}
+
+.tile.wall {
+  background: linear-gradient(#657166 10%, #4d594f 10% 75%, #364138 75%);
+  box-shadow: inset 0 0 0 1px #29332d;
+}
+
+.practice-dummy {
+  z-index: 1;
+  position: absolute;
+  width: 10%;
+  transform: translate(-50%, -100%);
+  transform-origin: bottom center;
+  cursor: crosshair;
+}
+
+.weapon-rack { display: none; }
+.starting-room .weapon-rack {
+  position: absolute;
+  inset: 17% auto 17% 15%;
+  width: 14%;
+  z-index: 4;
+  flex-direction: column;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.weapon-rack button {
+  pointer-events: auto;
+  cursor: pointer;
+  width: 100%;
+  height: 30%;
+  padding: 0;
+  display: grid;
+  grid-template-rows: 65% 35%;
+  place-items: center;
+  color: #e5e8ef;
+  background: #30333e;
+  border: 2px solid #9295a0;
+  border-radius: 5px;
+  box-shadow: 0 3px #242630, inset 0 0 0 2px #444958;
+  font: bold clamp(10px, 2.6vw, 14px) sans-serif;
+}
+.weapon-rack svg { height: 95%; width: 100%; }
+.weapon-rack button:hover, .weapon-rack button:focus-visible { border-color: white; }
+.weapon-rack button[aria-pressed="true"] {
+  border-color: #ffd77e;
+  color: #ffe19d;
+  background: #544331;
+}
